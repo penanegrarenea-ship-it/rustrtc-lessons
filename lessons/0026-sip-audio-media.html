@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>第26课：从 SIP 会话的 SDP 收发音频媒体</title><link rel="stylesheet" href="../assets/style.css"><link rel="stylesheet" href="../assets/packet-lessons.css"></head><body class="lesson-packets"><header class="course">rustrtc 学习 · 第26课 · 30–40分钟 · <a href="../index.html">课程目录</a></header><nav aria-label="本课目录"><a href="#section-1">1. 什么叫「从 SIP 会话的 SDP 收发音频」</a> · <a href="#section-2">2. 要接线的 API</a> · <a href="#section-3">3. 从 SDP 字符串到双向音频</a> · <a href="#section-4">4. 先自己写，再对照参考实现</a> · <a href="#section-5">5. 容易误判的边界</a> · <a href="#section-6">6. 交一张证据卡，独立自测</a></nav><main><h1>从 SIP 会话的 SDP 收发音频媒体</h1>
+<p>第25课已经在默认 <code>sip()</code> 的纯 RTP 路径上，把同进程音频回环跑通。本课的增量不是再做一次相同的纯 RTP 回环，而是把<strong>信令与媒体的边界</strong>讲清楚：SIP 信令（例如 rsipstack）只把 offer/answer 的 SDP 当作消息体来搬运（INVITE 的消息体是 offer，200 OK 的消息体是 answer）。rustrtc 只看见 SDP 字符串进、SDP 字符串出，然后收发音频。本课不教 SIP 方法、头字段、对话、事务、注册，也不教如何构造 INVITE 或 200 OK。</p>
+<p>主路径两端都从 <code>RtcConfiguration::sip()</code> 起步（<code>Connectivity::Sdp</code> × <code>Keying::None</code>），再只改 <code>keying = Keying::Sdes</code>，选路不变。这是固定提交 README 配方表里的「SIP trunk, SDES-SRTP」（约 244–246 行）。另外只加本课实验证明需要的字段：<code>bind_ips = [127.0.0.1]</code>、媒体能力限定为 PCMU、发送时使用显式非 0 SSRC。音频 only，而且必须双向：offerer→answerer 与 answerer→offerer 都要收到 <code>MediaSample::Audio</code>，退出码为 0。只 Connected，或只核对 SDP（即便已经是 <code>RTP/SAVP</code> 且有 <code>a=crypto</code>），都不算跑通。这不是话机，不是 SIP UA，不是 rustpbx 或 FreeSWITCH，不是生产项目，不是浏览器 <code>audio_saver</code>，也不是第25课本身。实验室对端是同进程里另一个 <code>PeerConnection</code>，由它产出 offer SDP 字符串，只是占位，不要写成话机。</p>
+<p>官方已验证的 <code>Sdp</code> × <code>Sdes</code> 媒体写法在 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/tests/connectivity_keying.rs#L20-L37"><code>tests/connectivity_keying.rs</code> 的 <code>config()</code> 20–37行</a> 与 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/tests/connectivity_keying.rs#L63-L324"><code>install_sender</code> / <code>media_flows</code> / <code>call_with</code> / <code>call()</code> / <code>sdp_sdes</code> 63–274、322–324行</a>；必须标明，那份 <code>config()</code> 是从 <code>RtcConfiguration::webrtc()</code> 覆盖字段，不是从 <code>sip()</code> 起步。学生程序和参考实现都从 <code>sip()</code> 再改 <code>keying</code>。不要用 <code>examples/rtp_track_event.rs</code> 做载体：在本课固定提交上，它因接收 SSRC 初值为 0 而断言失败，见第21课。不要用 <code>examples/rtp_play.rs</code>：它是把 VP8 视频送到 ffplay。也不要把 <code>examples/rtp_reinvite_demo.rs</code> 当主路径：它从 <code>webrtc()</code> 起步，而且不发送真实媒体。下面的 Windows 步骤供你操作，不是 Windows 成功记录。</p>
+<p>本课约30–40分钟。读边界与 API 10 分钟，自己写并运行 15–20 分钟，证据卡与自测 8–10 分钟。可从<a href="0025-audio-loopback.html">第25课</a>直接进来。不重讲第9–12课 DTLS/SRTP 内部、第13课 SDP 判断方法、第20课 <code>audio_saver</code>，也不重讲第21–25课正文。第1课的配置地图见<a href="0001-overview.html">第1课第3节</a>。</p>
+<p>上游固定提交：<code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code>。站点页眉仍是 0.6.4 / e13b5f2，本课正文只引用这个固定提交。本课<strong>不打补丁，不改上游原例或测试，也不把参考实现写成官方示例。</strong></p>
+<p>2026-11-29，Asia/Tokyo（JST）。已在这台 Linux 教学电脑（Debian GNU/Linux 13，kernel 6.12.113+，rustc/cargo 1.100.0）跑通标明为参考实现的程序：从 <code>sip()</code> 起步，只改 <code>keying = Keying::Sdes</code>，另加 <code>bind_ips = 127.0.0.1</code>、媒体能力限定为 PCMU，以及发送时使用显式非 0 SSRC。12:54:33.827–12:54:33.984 JST，<code>cargo +1.100.0 run</code> 退出码 0，<code>Finished dev profile</code> 约 0.10 秒，双向都收到 <code>MediaSample::Audio</code>（各 160 字节，clock_rate 8000）。同一天 12:53:56.108–12:54:28.481 JST 对 path 依赖参考 crate 的编译 <code>Finished</code> 约 32.26 秒。编译保留原库三条 <code>fetch_update</code> 弃用警告。已发布的 <code>Cargo.toml</code> 使用同一固定提交的 git rev，本轮没有再跑一遍 git 依赖编译。运行后工作树 HEAD 仍是上述固定提交。Windows、真实话机、浏览器、公网未测。</p>
+<p><a href="0025-audio-loopback.html">上一课：0025 sip() 同进程音频回环</a> · <a href="../index.html">目录</a> · <a href="../assets/0026-sip-audio-media/VALIDATION.md">本课脱敏验证摘要</a> · <a href="../assets/0026-sip-audio-media/sdp-excerpts.md">脱敏 SDP 摘录</a> · <a href="../practice/0026-sip-audio-media/">参考实现</a></p>
+<h2 id="section-1">1. 什么叫「从 SIP 会话的 SDP 收发音频」</h2>
+<p>先分清通过标准：</p>
+<div class="table-scroll"><table>
+<thead><tr><th>算跑通</th><th>不算跑通</th></tr></thead>
+<tbody>
+<tr><td>两个 <code>PeerConnection</code> 在同一进程里；对端只是占位，不是话机</td><td>生产项目、SIP UA、真实话机、浏览器、公网、rustpbx、FreeSWITCH</td></tr>
+<tr><td>两端都从 <code>sip()</code> 起步，再只改 <code>keying = Keying::Sdes</code>，不改 Connectivity</td><td>从 <code>webrtc()</code> 覆盖字段；或把本课写成第25课那种 <code>Keying::None</code> 纯 RTP 回环</td></tr>
+<tr><td>以 SDP <strong>字符串</strong> 完成 offer/answer（解析 offer、创建 answer）</td><td>把 rustrtc 写成在处理 INVITE / 200 OK / 对话 / 事务</td></tr>
+<tr><td>双方 Connected 之后，两个方向都收到 <code>MediaSample::Audio</code>，退出码 0</td><td>只打印 SDP，或只等到 Connected 就退出</td></tr>
+</tbody></table></div>
+<p>第25课解决的是：在默认 <code>sip()</code> 纯 RTP 路径上，同进程里真的能把音频送过去。本课在同一类回环实验上换到 README 的 SDES-SRTP 配方，并把边界写成可调用的形状：一个函数吃进 offer SDP 字符串，吐出 answer SDP 字符串，然后两边再发音频。可选延伸（IceLite+Sdes，或改回 <code>Keying::None</code>，或改成 <code>Keying::Dtls</code>）不是及格要求；若尝试，必须脱敏 <code>a=crypto</code> 的 inline 密钥和任何 DTLS 私钥，不要把延伸写成主路径。</p>
+<figure class="diagram">
+<pre>图1 · 本课补上的是信令与媒体的边界，不是再做一次第25课
+第25课：sip() 纯 RTP（Sdp × None，RTP/AVP），同进程送到 MediaSample::Audio
+本课：仍从 sip() 起步，只改 keying = Keying::Sdes（选路仍是 Sdp）
+  占位对端产出 offer SDP 字符串
+    → answer_from_offer_sdp(offer) 返回 answer SDP 字符串
+    → 双方 Connected
+    → offerer→answerer 与反向都收到 MediaSample::Audio
+    → 退出码 0
+rustrtc 只看见 SDP 字符串，不看见 SIP 方法。这不是话机，也不是官方示例</pre>
+<figcaption>对照只说明本课补上边界与 SDES 音频，不重讲第22课或第25课正文。</figcaption>
+</figure>
+<h2 id="section-2">2. 要接线的 API</h2>
+<p>主读源码是你实际会调用的构造函数、SDP 字符串接口和收发 API，再加上官方 <code>call()</code> / <code>sdp_sdes</code> 这条已标明起步配置的工作模式。行号都在固定提交 <code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code> 上复核过。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>你要调用的</th><th>固定提交上的位置</th><th>本课怎么用</th></tr></thead>
+<tbody>
+<tr><td><code>RtcConfiguration::sip()</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L977-L989">config.rs 977–989行</a></td><td>起步：<code>Connectivity::Sdp</code> × <code>Keying::None</code>。不要和 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L1128">builder 的 <code>sip()</code> 1128行</a> 搞混。</td></tr>
+<tr><td><code>keying = Keying::Sdes</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L171-L177">Keying 171–177行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L618">字段 618行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/README.md#L244-L246">README 244–246行</a></td><td>起步之后只改密钥方式。选路保持 <code>Sdp</code>。</td></tr>
+<tr><td><code>bind_ips</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L669">config.rs 669行</a></td><td>本轮加 <code>127.0.0.1</code>，让媒体地址走环回。字段为空时，直接传输使用默认路由地址，因机器而异。本轮没有做「不加 bind_ips」的对比跑。</td></tr>
+<tr><td>默认音频能力 / <code>AudioCapability::pcmu()</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L519-L528">519–528行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L244-L253">244–253行</a></td><td><code>sip()</code> 默认 <code>media_capabilities</code> 为 <code>None</code>，内置是 Opus+PCMU，不含 PCMA。本轮限定为 PCMU，与发送参数一致。</td></tr>
+<tr><td><code>SessionDescription::parse</code> / <code>to_sdp_string</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/sdp.rs#L117">sdp.rs 117行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/sdp.rs#L248">248行</a></td><td>边界就在这里：吃进、吐出的都是 SDP 字符串。参考实现把「解析 offer 并创建 answer」收成 <code>answer_from_offer_sdp</code>。</td></tr>
+<tr><td><code>add_transceiver</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1331-L1337">peer_connection.rs 1331–1337行</a></td><td>两端都加 <code>MediaKind::Audio</code>、<code>SendRecv</code>。接收 SSRC 在这里被初始化为 0。</td></tr>
+<tr><td><code>wait_for_connected</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L3909">3909行</a></td><td>等到 <code>PeerConnectionState::Connected</code>。这是中间状态，不是通过标准。</td></tr>
+<tr><td><code>sample_track</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/track.rs#L118">media/track.rs 118行</a></td><td>得到可 <code>send</code> 的 source 和作为 sender 轨道的 track。</td></tr>
+<tr><td><code>RtpSender::builder</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L7480">7480行</a></td><td>必须传入显式非 0 SSRC，并用 PCMU 的 <code>RtpCodecParameters</code>。默认参数是空名字、PT 96、时钟 90000，不是音频编码。</td></tr>
+<tr><td>官方 <code>config()</code> / <code>call()</code> / <code>sdp_sdes</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/tests/connectivity_keying.rs#L20-L37">20–37行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/tests/connectivity_keying.rs#L63-L324">63–274、322–324行</a></td><td>工作模式：<code>add_transceiver</code>、offer/answer、<code>wait_for_connected</code>、显式 SSRC、双向 <code>track.recv()</code>。起步是 <code>webrtc()</code> 覆盖字段，不要整段抄到本课主路径。</td></tr>
+</tbody></table></div>
+<p><code>RtpCodecParameters::default()</code> 见 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L6972-L6981">6972–6981行</a>。官方 <code>call()</code> 也把能力覆盖成 PCMU PT 0。本轮从 <code>sip()</code> 改 <code>keying</code> 并做同样限定后，offer/answer 列出的就是 <code>a=rtpmap:0 PCMU/8000</code>，协议是 <code>RTP/SAVP</code>。</p>
+<h2 id="section-3">3. 从 SDP 字符串到双向音频</h2>
+<figure class="diagram">
+<pre>图2 · SDP 字符串进 → SDP 字符串出 → Connected → 双向音频
+两端都从 sip() 起步，再只改 keying = Keying::Sdes，另加回环所需字段
+  add_transceiver(Audio, SendRecv)
+        ↓  RFC 3264 offer/answer，跨越的是字符串
+占位对端：create_offer_sdp() 产出 offer 字符串（不是 INVITE）
+本端：    answer_from_offer_sdp(offer) 解析字符串并返回 answer 字符串
+占位对端：再把 answer 字符串 set_remote
+        ↓
+双方 wait_for_connected
+        ↓
+两侧都：sample_track + RtpSender::builder(非 0 SSRC, PCMU)
+        按 20 ms 发送 AudioFrame（本轮为 160 字节）
+对端：  track.recv() 等到 MediaSample::Audio
+两个方向都到达后，退出码 0。只 Connected 或只核对 SDP 不算通过</pre>
+<figcaption>这是本课参考程序的路径示意，不是抓包图，也不是一次电话。</figcaption>
+</figure>
+<p>协商遵循 <a href="https://www.rfc-editor.org/rfc/rfc3264.html#section-3">RFC 3264 §3</a> 的 offer/answer。SDES 把密钥放在 <code>a=crypto</code> 里，见 <a href="https://www.rfc-editor.org/rfc/rfc4568.html">RFC 4568</a>；inline 密钥是秘密，公开材料必须脱敏。本轮参考程序打印的脱敏 offer 如下，地址、端口、会话标识、SSRC 和 inline 密钥已替换。这是参考程序的字段摘录，不是官方示例 stdout，也不是话机信令。</p>
+<pre><code class="language-sdp">v=0
+o=- [sess] [vers] IN IP4 [addr]
+s=-
+c=IN IP4 [addr]
+t=0 0
+m=audio [port] RTP/SAVP 0
+a=sendrecv
+a=rtpmap:0 PCMU/8000
+a=rtcp-mux
+a=rtcp:[rtcp-port]
+a=ssrc:[ssrc] cname:rustrtc-cname-[ssrc]
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:&lt;redacted&gt;|2^31</code></pre>
+<p>答案同样是协议 <code>RTP/SAVP</code>、<code>a=rtpmap:0 PCMU/8000</code>、<code>a=sendrecv</code>、<code>a=rtcp-mux</code>、媒体级 <code>a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:&lt;redacted&gt;|2^31</code>，没有 <code>a=fingerprint</code>，没有 ICE 属性。本轮答案没有单独的 <code>a=rtcp:</code> 行。完整字段清单见<a href="../assets/0026-sip-audio-media/sdp-excerpts.md">脱敏 SDP 摘录</a>。</p>
+<p>随后程序打印 <code>both_peers=Connected</code>，再打印两个方向的 <code>MediaSample::Audio bytes=160 clock_rate=8000</code> 和 <code>PASS: bidirectional MediaSample::Audio</code>。接收侧的 <code>rtp_timestamp</code> 各次运行会变，不要把它当成固定断言。SSRC 是 RTP 头里的 32 位标识，见 <a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-3">RFC 3550 §3</a>。</p>
+<h2 id="section-4">4. 先自己写，再对照参考实现</h2>
+<p>请先在全新 crate 里自己写，依赖本课固定提交上的 rustrtc，跑通后再打开参考实现。参考实现在 <a href="../practice/0026-sip-audio-media/">practice/0026-sip-audio-media/</a>，标明为学习用参考，不是产品，也不是上游官方示例。</p>
+<h3>4.1 脚手架（先自己填）</h3>
+<pre><code class="language-rust">fn sip_sdes_config() -&gt; RtcConfiguration {
+    let mut config = RtcConfiguration::sip();
+    // TODO: 只改 keying = Keying::Sdes。不要改 connectivity。
+    // TODO: 只加本课回环所需字段。
+    config
+}
+
+/// 边界：吃进 offer SDP 字符串，吐出 answer SDP 字符串。
+async fn answer_from_offer_sdp(answerer: &amp;PeerConnection, offer_sdp: &amp;str) -&gt; String {
+    // TODO: parse offer 字符串，set_remote，create_answer，返回 answer 字符串
+    todo!()
+}
+
+#[tokio::main]
+async fn main() {
+    let offerer = PeerConnection::new(sip_sdes_config());
+    let answerer = PeerConnection::new(sip_sdes_config());
+    // TODO: 两端 add_transceiver(Audio, SendRecv)
+    // TODO: 占位对端产出 offer 字符串；本端用 answer_from_offer_sdp 返回 answer 字符串
+    // TODO: 打印脱敏证据：m= 协议为 RTP/SAVP，有 a=crypto（密钥须脱敏），无 a=fingerprint，无 ICE 属性
+    // TODO: 双方 wait_for_connected
+    // TODO: 两侧都用 sample_track + RtpSender::builder(非 0 SSRC, PCMU) 发送 AudioFrame
+    // TODO: 两个方向都 recv 到 MediaSample::Audio 后以退出码 0 结束
+}</code></pre>
+<p><code>Cargo.toml</code> 依赖同一 git 固定提交：</p>
+<pre><code class="language-toml">[dependencies]
+rustrtc = { git = "https://github.com/restsend/rustrtc", rev = "f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+bytes = "1"</code></pre>
+<p>crate 使用 <code>edition = &quot;2024&quot;</code>，工具链用 rustc/cargo 1.100.0。若你已有同一提交的本地克隆，可以把 git 依赖改成 path，但 SHA 必须仍是上面这一份。</p>
+<h3>4.2 Linux 教学电脑上实际执行过的命令</h3>
+<p>下面是本轮在 Linux 教学电脑、path 依赖参考 crate 里实际跑过的命令，不是你的本机记录。显式使用 <code>+1.100.0</code>。已发布练习目录里的 <code>Cargo.toml</code> 使用同一固定提交的 git rev，本轮没有再跑一遍 git 依赖编译。</p>
+<pre><code class="language-bash">cargo +1.100.0 build
+cargo +1.100.0 run</code></pre>
+<p>12:53:56.108–12:54:28.481 JST，<code>cargo +1.100.0 build</code> 退出码 0，<code>Finished dev profile</code> 约 32.26 秒，保留原库三条 <code>fetch_update</code> 弃用警告。12:54:33.827–12:54:33.984 JST，<code>cargo +1.100.0 run</code> 退出码 0，<code>Finished</code> 约 0.10 秒，打印 <code>PASS: bidirectional MediaSample::Audio</code>。fresh clone 上第一次编译会更久。跑完确认用于对照的上游工作树 HEAD 仍是上述固定提交。</p>
+<p>本轮还在同一固定提交工作树里，把官方 <code>sdp_sdes</code> 作为旁证跑过一次：<code>cargo +1.100.0 test --test connectivity_keying -- --exact sdp_sdes --nocapture</code>，12:54:49.251–12:55:29.256 JST，退出码 0，<code>1 passed; 20 filtered out</code>。必须标明：该测试的 <code>config()</code> 从 <code>webrtc()</code> 覆盖字段，不是本课主路径。</p>
+<h3>4.3 Windows PowerShell（供你操作，不是 Windows 成功记录）</h3>
+<p>沿用已有 Git 和 Rust，不在这一课重配系统环境。目录存在就停止，不覆盖你原来的工程。</p>
+<pre><code class="language-powershell">$ErrorActionPreference = "Stop"
+$root = Join-Path $HOME "rustrtc-0026-sip-audio-media"
+if (Test-Path $root) { throw "目录已存在，请换全新目录名，不要覆盖。" }
+New-Item -ItemType Directory -Path $root | Out-Null
+Set-Location $root
+cargo +1.100.0 init --name sip-audio-media
+if ($LASTEXITCODE -ne 0) { throw "cargo init 失败，停止。" }
+# 按第 4.1 节改 Cargo.toml 与 src/main.rs，先自己写再运行。
+cargo +1.100.0 run
+if ($LASTEXITCODE -ne 0) { throw "运行失败，停止。" }</code></pre>
+<p>对照参考实现时，把 <code>practice/0026-sip-audio-media/</code> 拷到一个全新目录再运行，不要覆盖你正在写的 crate。</p>
+<h2 id="section-5">5. 容易误判的边界</h2>
+<ul>
+<li><strong>不要整段抄官方 <code>config()</code>。</strong>它从 <code>webrtc()</code> 覆盖字段。那是 <code>Sdp</code> × <code>Sdes</code> 上已验证的工作模式，起步不是 <code>sip()</code>。抄错就会把本课写成 WebRTC 路径。</li>
+<li><strong>不要把实验室写成话机或 SIP UA。</strong>同进程里的另一个 <code>PeerConnection</code> 只是占位，用来产出 offer SDP 字符串。本课不教 INVITE / 200 OK，也不要写成 rustpbx 或 FreeSWITCH。</li>
+<li><strong><code>a=crypto</code> 的 inline 密钥是秘密。</strong>公开日志和摘录必须写成可见的 <code>inline:&lt;redacted&gt;</code>，并同时替换地址、端口、会话标识和 SSRC（含 <code>cname:rustrtc-cname-…</code> 中的数值）。完整未脱敏 SDP 不要发到公开处。</li>
+<li><strong>只 Connected，或只核对 <code>RTP/SAVP</code> 与 <code>a=crypto</code>，都不算跑通。</strong>必须两个方向都收到 <code>MediaSample::Audio</code>，退出码为 0。</li>
+<li><strong>不要用 <code>rtp_track_event.rs</code> 做本课载体。</strong>第21课已记录：此提交上 <code>add_transceiver</code> 把接收 SSRC 初始化为 0，原例仍断言 2000–2999，退出码 101。官方互发媒体是给 <code>RtpSender::builder</code> 传入显式非 0 SSRC。</li>
+<li><strong>不要把 <code>rtp_play.rs</code> 改写成主路径。</strong>它是把 VP8 视频送到 ffplay，用户路径是音频。<code>rtp_reinvite_demo.rs</code> 从 <code>webrtc()</code> 起步且不发送真实媒体；Re-INVITE 信令不在本课主路径。</li>
+<li><strong><code>bind_ips</code> 不是可有可无的装饰。</strong>空列表时，直接传输使用默认路由地址。本轮加上 <code>127.0.0.1</code> 后，媒体 <code>c=</code> 走环回；会话 <code>o=</code> 仍可能写出另一个本机地址，公开摘录里两者都替换为 <code>[addr]</code>。本轮没有做「不加 bind_ips」的对比跑，结论来自源码说明加上这次实际运行。</li>
+<li><strong><code>enable_latching</code> 对真实 NAT 话机有用，但不是本课回环的及格条件。</strong>README 在固定提交 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/README.md#L304-L315">304–315行</a> 说明了直接传输上的 RTP latching。本轮没有演示 latching，不要把文档写成已经跑过。</li>
+<li><strong>默认能力是 Opus+PCMU，不是 PCMA。</strong>发送参数必须和协商到的编码一致。默认 <code>RtpCodecParameters</code> 不是音频编码。</li>
+</ul>
+<h2 id="section-6">6. 交一张证据卡，独立自测</h2>
+<figure class="diagram">
+<pre>图3 · 什么算本轮证据，什么不算
+算：参考实现在 Linux 教学电脑上退出码 0（12:54:33 JST 的 cargo run）
+算：offer/answer 以 SDP 字符串交接；协议为 RTP/SAVP，有 a=crypto（密钥已脱敏）
+算：无指纹、无 ICE 属性；PCMU PT 0；双方 Connected 后两个方向都收到 MediaSample::Audio（各 160 字节，clock_rate 8000）
+算：从 sip() 起步，只改 keying 为 Sdes，另加 bind_ips、PCMU 能力、显式非 0 SSRC
+不算：把官方 config() 当成从 sip() 起步（它从 webrtc() 覆盖字段）
+不算：把实验室对端写成话机或 SIP UA，或把 rustrtc 写成在处理 INVITE
+不算：用 rtp_track_event.rs / rtp_play.rs 当载体，或把 SSRC 0 / 退出 101 当成环境错误
+不算：只 Connected 或只核对 SDP（即便 RTP/SAVP 与 a=crypto 看起来对）
+不算：泄漏 a=crypto 的 inline 密钥；真实话机、浏览器、公网、Windows 成功
+不算：已经掌握；已经演示 latching；已经把本课等同于第25课纯 RTP 回环</pre>
+<figcaption>证据边界只对这次固定提交上的参考运行负责，不是掌握声明。</figcaption>
+</figure>
+<h3>6.1 证据卡</h3>
+<div class="table-scroll"><table>
+<thead><tr><th>项目</th><th>你要填写的证据</th></tr></thead>
+<tbody>
+<tr><td>版本与环境</td><td>上游 SHA、实际系统/工具链、是自己跑通还是只读了课文或参考实现</td></tr>
+<tr><td>配置写法</td><td>是否从 sip() 起步再只改 keying 为 Sdes；有没有改 Connectivity；实际加了哪些字段</td></tr>
+<tr><td>SDP 交接</td><td>是否用字符串解析 offer、创建 answer；协议是否为 RTP/SAVP；是否有 a=crypto，且没有指纹和 ICE 属性</td></tr>
+<tr><td>音频样本</td><td>两个方向是否都收到 MediaSample::Audio；退出码；不要只写 Connected</td></tr>
+<tr><td>载体选择</td><td>有没有误用 rtp_track_event.rs / rtp_play.rs，或把官方从 webrtc() 起步的 config() 整段抄来</td></tr>
+<tr><td>秘密材料</td><td>分享前是否已去掉完整未脱敏 SDP、地址端口、SSRC，以及 a=crypto 的 inline 密钥</td></tr>
+<tr><td>结论边界</td><td>已证实哪一步；有没有写成话机、SIP UA、浏览器或已经掌握</td></tr>
+</tbody></table></div>
+<p>你的退出码若与本轮参考实现相同，只说明同一提交上这条 SDES 音频路径仍然可跑，不是已经掌握。分享卡片前，删掉完整未脱敏 SDP、真实地址和端口、SSRC，以及任何 <code>a=crypto</code> 密钥或 DTLS 私钥。本课不需要这些秘密来批改。</p>
+<p>可选延伸（例如 IceLite+Sdes，或把 <code>keying</code> 改回 <code>None</code>，或改成 <code>Dtls</code>）只需一段尝试，不是及格要求。若做，必须脱敏密钥和私钥，不要把延伸写成主路径。</p>
+<h3>6.2 八道自测</h3>
+<p>先遮住答案。每题都可单独判断，不需要等待聊天回复下一题。八道答案篇幅相同。</p>
+<h3>第1题</h3>
+<p>什么是本课要讲的「信令与媒体的边界」？rustrtc 会不会处理 INVITE 或 200 OK？</p>
+<details>
+<summary>显示第1题答案</summary>
+<p>本课边界是SIP信令只搬运offer/answer的SDP字符串：INVITE体是offer，200 OK体是answer。rustrtc只看见字符串进、字符串出，再收发音频，不处理SIP方法或对话。本课不写信令，不教SIP事务，也不把实验室对端写成一部话机。</p>
+</details>
+<h3>第2题</h3>
+<p>本课主路径从哪套配置起步，再改哪个字段？可不可以把官方 <code>config()</code> 整段抄来？</p>
+<details>
+<summary>显示第2题答案</summary>
+<p>两端都从sip()起步，再只改keying为Keying::Sdes，选路仍是Sdp。这是README里SIP中继加SDES-SRTP的配方。另可加bind_ips、PCMU能力和非0 SSRC。不要把官方从webrtc()覆盖字段的config()整段抄来。</p>
+</details>
+<h3>第3题</h3>
+<p>什么叫本课跑通？只看到 <code>Connected</code>，或只核对 <code>RTP/SAVP</code> 与 <code>a=crypto</code>，算不算通过？</p>
+<details>
+<summary>显示第3题答案</summary>
+<p>通过标准是：用SDP字符串完成offer/answer，双方Connected，并且offerer到answerer与反向都收到MediaSample::Audio，退出码为0。只Connected，或只核对RTP/SAVP与a=crypto，都不算本课跑通。</p>
+</details>
+<h3>第4题</h3>
+<p>本轮参考程序的 offer/answer 必须出现哪些协商证据？<code>a=crypto</code> 的 inline 密钥能不能原文贴出？</p>
+<details>
+<summary>显示第4题答案</summary>
+<p>本轮offer与answer协议都是RTP/SAVP，有媒体级a=crypto，编码为PCMU PT 0，没有指纹，也没有ICE属性。a=crypto的inline密钥是秘密，公开摘录写成<code>inline:&lt;redacted&gt;</code>。打印SDP之后还须双向收到音频。</p>
+</details>
+<h3>第5题</h3>
+<p>为什么不能把 <code>rtp_track_event.rs</code> 或 <code>rtp_play.rs</code> 当作本课载体？SSRC 0 是怎么来的？</p>
+<details>
+<summary>显示第5题答案</summary>
+<p>不要用rtp_track_event.rs做载体：此提交上接收SSRC初值为0，原例断言失败。不要把它当环境错误。也不要把rtp_play.rs当主路径，它是给ffplay的VP8视频。官方互发媒体给RtpSender::builder传入显式非0 SSRC。</p>
+</details>
+<h3>第6题</h3>
+<p>官方 <code>sdp_sdes</code> / <code>call()</code> 的 <code>config()</code> 从哪套配置起步？本课参考程序呢？</p>
+<details>
+<summary>显示第6题答案</summary>
+<p>官方sdp_sdes与call()能走Sdp乘Sdes的媒体，但config()从webrtc()覆盖字段。那是已验证的工作模式，不是本课起步。本课参考程序从sip()再改keying为Sdes。若整段抄config()，就会把本课误写成webrtc()路径。</p>
+</details>
+<h3>第7题</h3>
+<p>实验室里产出 offer 的对端是不是话机？<code>enable_latching</code> 是不是本课及格条件？</p>
+<details>
+<summary>显示第7题答案</summary>
+<p>本课对端是同进程里另一个PeerConnection，只是占位，不是话机或SIP UA。也不要写成rustpbx或FreeSWITCH。enable_latching对真实NAT话机有用，但本课回环并未演示，不作及格条件。见README的latching说明。</p>
+</details>
+<h3>第8题</h3>
+<p>改成 IceLite+Sdes，或改回 <code>Keying::None</code>，或改成 <code>Dtls</code>，是不是及格要求？分享日志前要脱敏什么？</p>
+<details>
+<summary>显示第8题答案</summary>
+<p>可选延伸可试IceLite加Sdes，或改回Keying::None，或改成Dtls，但都不是及格要求。不要把延伸写成主路径。分享前必须脱敏a=crypto的inline密钥，以及地址、端口、SSRC和任何DTLS私钥。本课并不是第25课里的那种纯RTP回环。</p>
+</details>
+<h3>6.3 间隔回忆与来源</h3>
+<p>明天先不看代码，写出本课的通过标准（必须用 SDP 字符串交接，并且两个方向都收到 <code>MediaSample::Audio</code>，只 Connected 或只核对 SDP 不算），并画出“sip()+Sdes → offer 字符串 → answer 字符串 → Connected → 双向音频”的顺序。隔一天再默写：主路径从 <code>sip()</code> 只改 <code>keying</code>；不要抄官方从 <code>webrtc()</code> 起步的 <code>config()</code>；<code>a=crypto</code> 的 inline 密钥必须脱敏。可以把你的证据卡发来，再针对实际缺口继续提问，不因课文已经写完就自动记为掌握。</p>
+<ul>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L977-L989">RtcConfiguration::sip() 977–989行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L171-L177">Keying 171–177行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L669">bind_ips 669行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L519-L528">默认 MediaCapabilities 519–528行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L244-L253">AudioCapability::pcmu 244–253行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/README.md#L244-L246">README 配方 244–246行</a>。</li>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/sdp.rs#L117">SessionDescription::parse 117行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/sdp.rs#L248">to_sdp_string 248行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1331-L1337">add_transceiver 1331–1337行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L3909">wait_for_connected 3909行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/track.rs#L118">sample_track 118行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L7480">RtpSender::builder 7480行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L6972-L6981">RtpCodecParameters::default 6972–6981行</a>。</li>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/tests/connectivity_keying.rs#L20-L37">官方 config() 20–37行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/tests/connectivity_keying.rs#L63-L324">install_sender / media_flows / call_with / call / sdp_sdes 63–274、322–324行</a>。起步是 <code>webrtc()</code> 覆盖字段。</li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc3264.html#section-3">RFC 3264 §3</a>：offer/answer。<a href="https://www.rfc-editor.org/rfc/rfc4568.html">RFC 4568</a>：SDES / <code>a=crypto</code>，密钥是秘密。<a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-3">RFC 3550 §3</a>：SSRC。</li>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/README.md#L304-L315">README RTP Latching 304–315行</a>：文档说明，本轮未演示。</li>
+<li><a href="0021-sip-config.html">第21课</a>、<a href="0022-sdes-srtp.html">第22课</a>、<a href="0023-icelite-sdes.html">第23课</a>、<a href="0024-dtls-srtp.html">第24课</a>、<a href="0025-audio-loopback.html">第25课</a>：对照用，不把上一课结论抄到这里。</li>
+<li><a href="../assets/0026-sip-audio-media/VALIDATION.md">本轮脱敏验证摘要</a>：Linux 教学电脑上参考实现的运行结果。不是用户本机运行记录。</li>
+<li><a href="../assets/0026-sip-audio-media/sdp-excerpts.md">脱敏 SDP 摘录</a>：参考程序的字段摘录，不是官方示例，也不是一次电话。</li>
+<li><a href="../practice/0026-sip-audio-media/">参考实现</a>：先自己写，再对照。</li>
+</ul>
+</main><nav class="next"><a href="0025-audio-loopback.html">上一课：0025 sip() 同进程音频回环</a><a href="../index.html">返回课程目录</a></nav><footer>仅 Linux 教学电脑已跑过标明来源的参考实现（本轮退出 0，并双向收到 MediaSample::Audio）。Windows、真实话机、浏览器、公网未测。版本及证据边界见正文。</footer></body></html>
