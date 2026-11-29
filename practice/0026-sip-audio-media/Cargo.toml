@@ -1,0 +1,12 @@
+[package]
+name = "sip-audio-media"
+version = "0.0.0"
+edition = "2024"
+publish = false
+# Lesson 26 reference: pedagogical sip()+Sdes audio media over SDP strings.
+# Not an official rustrtc example, not a SIP UA, not a phone, not a product.
+
+[dependencies]
+rustrtc = { git = "https://github.com/restsend/rustrtc", rev = "f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+bytes = "1"

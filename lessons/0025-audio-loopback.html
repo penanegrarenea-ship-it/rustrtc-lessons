@@ -5,7 +5,7 @@
 <p>本课约30–40分钟。读通过标准与 API 10 分钟，自己写并运行 15–20 分钟，证据卡与自测 8–10 分钟。可从<a href="0024-dtls-srtp.html">第24课</a>直接进来。不重讲第9–12课 DTLS/SRTP 内部、第13课 SDP 判断方法、第20课 <code>audio_saver</code>，也不重讲第21–24课正文。不开始第26课。第1课的配置地图见<a href="0001-overview.html">第1课第3节</a>。</p>
 <p>上游固定提交：<code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code>。站点页眉仍是 0.6.4 / e13b5f2，本课正文只引用这个固定提交。本课<strong>不打补丁，不改上游原例或测试，也不把参考实现写成官方示例。</strong></p>
 <p>2026-11-29，Asia/Tokyo（JST）。已在这台 Linux 教学电脑（Debian GNU/Linux 13，kernel 6.12.113+，rustc/cargo 1.100.0）跑通标明为参考实现的同进程回环程序：从 <code>sip()</code> 起步，只加 <code>bind_ips = 127.0.0.1</code>、媒体能力限定为 PCMU，以及发送时使用显式非 0 SSRC。11:15:53.216–11:15:53.321 JST，<code>cargo +1.100.0 run</code> 退出码 0，<code>Finished dev profile</code> 约 0.07 秒，收到 <code>MediaSample::Audio</code>（160 字节，clock_rate 8000）。同一天 11:12:43–11:12:47 JST 对本 crate 的编译 <code>Finished</code> 约 3.85 秒（该固定提交的 <code>rustrtc</code> 库此前已编译过）。编译保留原库三条 <code>fetch_update</code> 弃用警告。运行后工作树 HEAD 仍是上述固定提交。Windows、真实话机、浏览器、公网未测。</p>
-<p><a href="0024-dtls-srtp.html">上一课：0024 sip()+Dtls（UDP/TLS/RTP/SAVPF 与 a=fingerprint）</a> · <a href="../index.html">目录</a> · <a href="../assets/0025-audio-loopback/VALIDATION.md">本课脱敏验证摘要</a> · <a href="../assets/0025-audio-loopback/sdp-excerpts.md">脱敏 SDP 摘录</a> · <a href="../practice/0025-audio-loopback/">参考实现</a></p>
+<p><a href="0024-dtls-srtp.html">上一课：0024 sip()+Dtls（UDP/TLS/RTP/SAVPF 与 a=fingerprint）</a> · <a href="../index.html">目录</a> · <a href="../assets/0025-audio-loopback/VALIDATION.md">本课脱敏验证摘要</a> · <a href="../assets/0025-audio-loopback/sdp-excerpts.md">脱敏 SDP 摘录</a> · <a href="../practice/0025-audio-loopback/">参考实现</a> · <a href="0026-sip-audio-media.html">下一课：0026 从 SIP 会话的 SDP 收发音频媒体</a></p>
 
 <h2 id="section-1">1. 什么叫独立写一个小程序跑通</h2>
 <p>先分清通过标准：</p>
@@ -221,4 +221,4 @@ if ($LASTEXITCODE -ne 0) { throw "运行失败，停止。" }</code></pre>
 <li><a href="../assets/0025-audio-loopback/sdp-excerpts.md">脱敏 SDP 摘录</a>：参考程序的字段摘录，不是官方示例，也不是一次电话。</li>
 <li><a href="../practice/0025-audio-loopback/">参考实现</a>：先自己写，再对照。</li>
 </ul>
-</main><nav class="next"><a href="0024-dtls-srtp.html">上一课：0024 sip()+Dtls（UDP/TLS/RTP/SAVPF 与 a=fingerprint）</a><a href="../index.html">返回课程目录</a></nav><footer>仅 Linux 教学电脑已跑过标明来源的参考实现（本轮退出 0，并收到 MediaSample::Audio）。Windows、真实话机、浏览器、公网未测。版本及证据边界见正文。</footer></body></html>
+</main><nav class="next"><a href="0024-dtls-srtp.html">上一课：0024 sip()+Dtls（UDP/TLS/RTP/SAVPF 与 a=fingerprint）</a><a href="0026-sip-audio-media.html">下一课：0026 从 SIP 会话的 SDP 收发音频媒体</a><a href="../index.html">返回课程目录</a></nav><footer>仅 Linux 教学电脑已跑过标明来源的参考实现（本轮退出 0，并收到 MediaSample::Audio）。Windows、真实话机、浏览器、公网未测。版本及证据边界见正文。</footer></body></html>
