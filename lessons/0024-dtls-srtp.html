@@ -5,7 +5,7 @@
 <p>本课约20–30分钟。读 API 与三课对照 8 分钟，按步骤跑官方测试并核对断言 8 分钟，证据卡与自测 8–10 分钟。可从<a href="0023-icelite-sdes.html">第23课</a>直接进来。不重讲<a href="0013-sdp-connectivity-keying.html">第13课</a>的 SDP 判断方法，也不重讲第9–12课的 DTLS/SRTP 包内部。不教 SIP 信令，不写生产 SIP UA。第1课的配置地图见<a href="0001-overview.html">第1课第3节</a>。</p>
 <p>上游固定提交：<code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code>。站点页眉仍是 0.6.4 / e13b5f2，本课正文只引用这个固定提交。本课<strong>不打补丁，不改上游原例或测试。</strong></p>
 <p>2026-11-28，Asia/Tokyo（JST）。已在这台 Linux 教学电脑（Debian GNU/Linux 13，kernel 6.12.113+，rustc/cargo 1.100.0）跑过官方集成测试：12:32:02–12:32:50 JST，<code>sdp_dtls</code>（<code>--exact</code>）通过，退出码 0。对照 <code>sdp_none</code>、<code>sdp_sdes</code> 于 12:32:57–12:32:58 JST 通过。选路对照 <code>ice_lite_dtls</code>、<code>ice_dtls</code>（都加 <code>--exact</code>）同样在 12:32:58 JST 通过，那是选路不同的对照，不是本课主路径。测试 stdout 没有打印指纹、密钥或口令。另有标明来源的诊断程序从 <code>sip()</code> 只改 <code>Keying::Dtls</code> 给出 SDP 摘录，见第3节。运行后 HEAD 仍是上述固定提交。Windows、真实话机、公网未测。</p>
-<p><a href="0023-icelite-sdes.html">上一课：0023 sip()+IceLite+Sdes（a=ice-lite 与 a=crypto）</a> · <a href="../index.html">目录</a> · <a href="../assets/0024-dtls-srtp/VALIDATION.md">本课脱敏验证摘要</a> · <a href="../assets/0024-dtls-srtp/sdp-excerpts.md">脱敏 SDP 摘录</a></p>
+<p><a href="0023-icelite-sdes.html">上一课：0023 sip()+IceLite+Sdes（a=ice-lite 与 a=crypto）</a> · <a href="../index.html">目录</a> · <a href="../assets/0024-dtls-srtp/VALIDATION.md">本课脱敏验证摘要</a> · <a href="../assets/0024-dtls-srtp/sdp-excerpts.md">脱敏 SDP 摘录</a> · <a href="0025-audio-loopback.html">下一课：0025 sip() 同进程音频回环</a></p>
 <h2 id="section-1">1. 为什么在 21–23 的 SIP 配方之后还要讲 Keying::Dtls</h2>
 <p>README 配方表（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/README.md#configuration">241–246行</a>）只有四行：</p>
 <div class="table-scroll"><table>
@@ -256,4 +256,4 @@ a=ssrc:[ssrc] cname:[cname]</code></pre>
 <li><a href="../assets/0024-dtls-srtp/VALIDATION.md">本轮脱敏验证摘要</a>：Linux 教学电脑上的运行与测试结果。不是用户本机运行记录。</li>
 <li><a href="../assets/0024-dtls-srtp/sdp-excerpts.md">脱敏 SDP 摘录</a>：诊断程序的字段摘录，不是官方测试 stdout。</li>
 </ul>
-</main><nav class="next"><a href="0023-icelite-sdes.html">上一课：0023 sip()+IceLite+Sdes（a=ice-lite 与 a=crypto）</a><a href="../index.html">返回课程目录</a></nav><footer>仅 Linux 教学电脑已跑过所列官方集成测试与标明来源的诊断（本轮退出 0）。Windows、真实话机、公网未测。版本及证据边界见正文。</footer></body></html>
+</main><nav class="next"><a href="0023-icelite-sdes.html">上一课：0023 sip()+IceLite+Sdes（a=ice-lite 与 a=crypto）</a><a href="0025-audio-loopback.html">下一课：0025 sip() 同进程音频回环</a><a href="../index.html">返回课程目录</a></nav><footer>仅 Linux 教学电脑已跑过所列官方集成测试与标明来源的诊断（本轮退出 0）。Windows、真实话机、公网未测。版本及证据边界见正文。</footer></body></html>
