@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>第27课：SIP 音频 NAT 与 RTP Latching（enable_latching）</title><link rel="stylesheet" href="../assets/style.css"><link rel="stylesheet" href="../assets/packet-lessons.css"></head><body class="lesson-packets"><header class="course">rustrtc 学习 · 第27课 · 30–40分钟 · <a href="../index.html">课程目录</a></header><nav aria-label="本课目录"><a href="#section-1">1. 什么叫「NAT 下的 RTP Latching」</a> · <a href="#section-2">2. 要接线的 API</a> · <a href="#section-3">3. 从错位 SDP 到回程音频到达</a> · <a href="#section-4">4. 先自己写，再对照参考实现</a> · <a href="#section-5">5. 容易误判的边界</a> · <a href="#section-6">6. 交一张证据卡，独立自测</a></nav><main><h1>SIP 音频 NAT 与 RTP Latching（enable_latching）</h1>
+<p>第26课已经把 SIP 会话里的 SDP 字符串交接和双向音频讲清楚。本课的增量不是再做一次第25课那种纯 RTP 回环，也不是再做一次第26课那种 <code>sip()+Sdes</code> 字符串交接，而是处理 NAT 下的地址错位：对端在 offer SDP 的 <code>c=</code> / <code>m=</code> 里报了一个内网或错误端口，实际却从另一个端口发来 RTP。引擎是否把回程音频发到真实源地址，取决于 <code>enable_latching</code>。本课不教 SIP 方法、头字段、对话、事务、注册，也不把实验室 UDP 占位写成话机或 SIP UA。</p>
+<p>主路径从 <code>RtcConfiguration::sip()</code> 起步（<code>Connectivity::Sdp</code> × <code>Keying::None</code>），再只改 <code>enable_latching</code>。<code>sip()</code> 默认 <code>enable_latching</code> 仍是 false（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L1042">config.rs 1042行</a>），必须显式打开。另外只加本课实验证明需要的字段：<code>bind_ips = [127.0.0.1]</code>、媒体能力限定为 PCMU、发送时使用显式非 0 SSRC。密钥保持 <code>None</code>：占位对端是同进程里的 UDP 套接字，发送明文 PCMU PT 0，不是话机。通过标准是同一程序里实测对比：<code>enable_latching = true</code> 时，真实 NAT 端口收到回程 RTP，且引擎收到 <code>MediaSample::Audio</code>，退出码 0；<code>enable_latching = false</code> 时，回程仍打到 SDP 原端口，NAT 端口在短超时内收不到。只 Connected，或只核对 SDP，都不算跑通。这不是话机，不是 SIP UA，不是 rustpbx 或 FreeSWITCH，不是生产项目，也不是第25、26课本身。</p>
+<p>官方 <code>tests/rtp_latching_test.rs</code> 也从 <code>sip()</code> 打开 <code>enable_latching</code>，但载体是 VP8 视频，触发手段是 STUN，走的是 ICE 层「同端口、不同 IP」latching。必须标明这条路径，不要整段抄来当本课音频实验。下面的 Windows 步骤供你操作，不是 Windows 成功记录。</p>
+<p>本课约30–40分钟。读概念与 API 10 分钟，自己写并运行 15–20 分钟，证据卡与自测 8–10 分钟。可从<a href="0026-sip-audio-media.html">第26课</a>直接进来。不重讲第25课回环或第26课 SDES 字符串交接。第1课的配置地图见<a href="0001-overview.html">第1课第3节</a>。</p>
+<p>上游固定提交：<code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code>。站点页眉仍是 0.6.4 / e13b5f2，本课正文只引用这个固定提交。本课<strong>不打补丁，不改上游原例或测试，也不把参考实现写成官方示例。</strong></p>
+<p>2026-12-02，Asia/Tokyo（JST）。已在这台 Linux 教学电脑（Debian GNU/Linux 13，kernel 6.12.113+，rustc/cargo 1.100.0）跑通标明为参考实现的程序：从 <code>sip()</code> 起步，只改 <code>enable_latching</code>，另加 <code>bind_ips = 127.0.0.1</code>、媒体能力限定为 PCMU，以及显式非 0 SSRC。08:35:09.683–08:35:14.313 JST，<code>cargo +1.100.0 run</code> 退出码 0，<code>Finished dev profile</code> 约 0.08 秒，墙钟约 4.63 秒，<code>true</code> 时真实源端口收到回程且引擎收到 <code>MediaSample::Audio</code>（160 字节，clock_rate 8000），<code>false</code> 时回程留在 SDP 原端口。同一天成功的 path 依赖编译 08:34:56.226–08:34:58.015 JST，<code>Finished</code> 约 1.76 秒（库与依赖已在同一次会话里编译过）。编译保留原库三条 <code>fetch_update</code> 弃用警告。已发布的 <code>Cargo.toml</code> 使用同一固定提交的 git rev，本轮没有再跑一遍 git 依赖编译。运行后工作树 HEAD 仍是上述固定提交。Windows、真实话机、浏览器、公网未测。</p>
+<p><a href="0026-sip-audio-media.html">上一课：0026 从 SIP 会话的 SDP 收发音频媒体</a> · <a href="../index.html">目录</a> · <a href="../assets/0027-rtp-latching/VALIDATION.md">本课脱敏验证摘要</a> · <a href="../assets/0027-rtp-latching/sdp-excerpts.md">脱敏 SDP 摘录</a> · <a href="../practice/0027-rtp-latching/">参考实现</a></p>
+
+<h2 id="section-1">1. 什么叫「NAT 下的 RTP Latching」</h2>
+<p>先分清通过标准：</p>
+<div class="table-scroll"><table>
+<thead><tr><th>算跑通</th><th>不算跑通</th></tr></thead>
+<tbody>
+<tr><td>同一进程；引擎是 <code>PeerConnection</code>，对端是 UDP 套接字占位，不是话机</td><td>生产项目、SIP UA、真实话机、浏览器、公网 NAT、rustpbx、FreeSWITCH</td></tr>
+<tr><td>从 <code>sip()</code> 起步，只改 <code>enable_latching</code>，不改 Connectivity / Keying</td><td>从 <code>webrtc()</code> 覆盖字段；或把本课写成第26课那种 <code>Keying::Sdes</code> 字符串交接</td></tr>
+<tr><td><code>true</code>：真实源端口收到回程 RTP，且引擎收到 <code>MediaSample::Audio</code></td><td>只 Connected，或只核对 <code>RTP/AVP</code> / PCMU</td></tr>
+<tr><td><code>false</code>：回程留在 SDP 原端口，真实源端口短超时收不到</td><td>把官方「不同端口不 latch」的 STUN 测试写成与本课矛盾</td></tr>
+<tr><td>脱敏后的 SDP 与对比结果；退出码 0</td><td>泄漏真实地址、端口、SSRC；把入站音频单独写成 latching 成功</td></tr>
+</tbody></table></div>
+<figure class="diagram">
+<pre>图1 · 为什么 SDP 里的内网地址回不去，以及对称 RTP 如何靠首包反学
+占位对端写出 offer：c=/m= 指向内网或错误端口（本课用另一个本地占位端口）
+        ↓  RFC 3264 offer/answer，搬运的仍是 SDP 字符串
+引擎（sip()，只改 enable_latching）给出 answer，按 SDP 把回程发往该占位端口
+        ↓
+若没有 latching：回程一直打到 SDP 里的旧端口。真实 NAT 映射端口收不到，通话单向
+若打开 latching：占位必须先从真实源端口发来 RTP（RFC 4961 对称 RTP）
+        ↓
+引擎观察入站源地址，把发送目标改到该真实源地址，回程才能回去
+本课在环回上用两个 UDP 端口模拟这件事，不是公网 NAT，也不是一部话机</pre>
+<figcaption>这是本课要建立的图景，不是抓包图，也不是一次电话。</figcaption>
+</figure>
+<p><a href="https://www.rfc-editor.org/rfc/rfc4961.html">RFC 4961</a> 把对称 RTP / 对称 RTCP 写成：从收到的包的源地址和端口，回程就发到那里。很多 SIP 话机在 SDP 里填的是私网地址或未映射端口，公网侧只能看见 NAT 改写后的源地址。rustrtc 在直接传输（<code>Connectivity::Sdp</code> / <code>IceLite</code>）上用 <code>enable_latching</code> 做这件事，见 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/README.md#L304-L315">README 304–315行</a>。协商本身仍遵循 <a href="https://www.rfc-editor.org/rfc/rfc3264.html#section-3">RFC 3264 §3</a> 的 offer/answer；SSRC 是 RTP 头里的 32 位标识，见 <a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-3">RFC 3550 §3</a>。</p>
+<p>请记住有两条不要混写的路径。本课主路径是 <code>IceConn</code> 看到入站 RTP 之后，把出口改到该源地址，因此<strong>端口也可以变</strong>，这正是 NAT 映射的常见情况。官方测试走的是 ICE 层 STUN latching：只有「相同端口、不同 IP、同一地址族」才会改选中地址，所以它会证明不同端口发 STUN <strong>不会</strong> latch。两件事都真实，但不是同一条机制。</p>
+
+<h2 id="section-2">2. 要接线的 API 与源码位置</h2>
+<p>先从 <code>sip()</code> 起步，再只改 <code>enable_latching</code>。不要改 <code>connectivity</code> 或 <code>keying</code>。不要和同文件里的 builder <code>sip()</code> 搞混：类型方法在 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L977-L989">config.rs 977–989行</a>，builder 在 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L1128-L1138">1128–1138行</a>。字段定义与说明在 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L801-L810">801–810行</a>；<code>new()</code> 里默认值是 <code>false</code>，见 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L1042">1042行</a>，即使走 <code>sip()</code> 也不会自动打开。<code>Connectivity::Sdp</code> 的注释写明 <code>c=</code>/<code>m=</code> 地址「在打开 latching 时会被纠正」，见 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L150-L157">150–157行</a>；<code>is_direct()</code> 在 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L161-L164">161–164行</a>。<code>bind_ips</code> 在 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L669">669行</a>：空列表时直接传输走默认路由地址，因机器而异。</p>
+<pre><code class="language-rust">fn sip_latch_config(enable_latching: bool) -&gt; RtcConfiguration {
+    let mut config = RtcConfiguration::sip();
+    config.enable_latching = enable_latching; // 选路仍是 Sdp，密钥仍是 None
+    config.bind_ips = vec!["127.0.0.1".parse().expect("127.0.0.1")];
+    config.media_capabilities = Some(MediaCapabilities {
+        audio: vec![AudioCapability::pcmu()],
+        video: vec![],
+        application: None,
+        image: vec![],
+    });
+    config
+}</code></pre>
+<p>真正改发送目标的位置不在配置字段本身。当 <code>connectivity.is_direct()</code> 且 <code>enable_latching</code> 为真时，<code>new_media_transport</code> 会调用 <code>ice_conn.enable_latch_on_rtp()</code>，见 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L2976-L2984">peer_connection.rs 2976–2984行</a>。<code>enable_latch_on_rtp</code> 在 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L591-L608">conn.rs 591–608行</a>：若 <code>probation_max_packets</code> 大于 0 就进入观察窗口，为 0 则走「首个匹配 RTP 立即 latch」的旧路径。默认配置把该字段留作 <code>None</code>，实现里按 0 处理。入站 RTP 的判断在 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L1014-L1061">1014–1061行</a>：套接字必须能回得去；<code>expected_ssrc == 0</code> 或包内 SSRC 与期望值相同才算匹配；尚未 latch 时走 <code>latch_probation</code>，已经 latch 后走竞争性 re-latch。<code>set_expected_ssrc</code> 的注释写明：设置期望 SSRC 后，NAT 改了端口也能 latch，见 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L610-L615">610–615行</a>。提交出口时调用 <code>commit_latch</code>（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L318-L324">318–324行</a>）。观察窗口的规则写在 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L20-L29">20–29行</a>：开启 probation 时，单包（无论是否带 marker）都不会改出口。统计项 <code>srcAddr</code> 与 <code>relatchCount</code> 在 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L1134-L1137">1134–1137行</a>。</p>
+<p>另一条路径是 ICE 层 STUN latching，见 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/mod.rs#L3779-L3808">ice/mod.rs 3779–3808行</a>：仅当入站 STUN 来自<strong>相同端口、不同 IP、同一地址族</strong>时，才改选中地址。官方 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/tests/rtp_latching_test.rs">tests/rtp_latching_test.rs</a> 从 <code>sip()</code> 打开 latching（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/tests/rtp_latching_test.rs#L118-L120">118–120行</a>），用 VP8 和 STUN Binding Request（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/tests/rtp_latching_test.rs#L223">223行</a>）演示同端口换 IP；随后明确断言不同端口不会 latch（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/tests/rtp_latching_test.rs#L275-L294">275–294行</a>）。本课参考程序不走这条 STUN 路径。</p>
+
+<h2 id="section-3">3. 从错位 SDP 到回程音频到达</h2>
+<figure class="diagram">
+<pre>图2 · 错位 SDP → 入站 RTP → 回程落到哪一个端口
+引擎：sip()，只改 enable_latching = true 或 false
+        另加 bind_ips、PCMU、显式非 0 SSRC
+        ↓
+占位：绑定两个本地 UDP 端口（decoy = SDP 宣告，nat = 真实源）
+        写出 offer 字符串，c=/m= 指向 decoy（不是 INVITE）
+引擎：parse + set_remote + create_answer，返回 answer 字符串
+        ↓
+双方 Connected（还不算及格）
+引擎开始发送回程音频
+        ↓
+Phase A：占位尚未发送时，回程 RTP 到达 decoy（true / false 都如此）
+Phase B：nat 端口向引擎连续发送 PCMU PT 0（本轮 12 包）
+Phase C：
+  enable_latching = true  → nat 端口收到回程；decoy 不再收到
+                          → 引擎收到 MediaSample::Audio
+  enable_latching = false → nat 端口短超时收不到；decoy 继续收到
+只 Connected 或只核对 RTP/AVP 不算通过</pre>
+<figcaption>这是本课参考程序的路径示意，不是抓包图，也不是一次电话。</figcaption>
+</figure>
+<p>本轮参考程序打印的脱敏 offer 如下，地址、端口、会话标识和 SSRC 已替换。这是参考程序的字段摘录，不是官方示例 stdout，也不是话机信令。协议是 <code>RTP/AVP</code>，因为密钥保持 <code>None</code>。</p>
+<pre><code class="language-sdp">v=0
+o=- [sess] [vers] IN IP4 [addr]
+s=-
+c=IN IP4 [addr]
+t=0 0
+m=audio [port] RTP/AVP 0
+a=rtpmap:0 PCMU/8000
+a=sendrecv
+a=rtcp-mux
+a=ssrc:[ssrc] cname:[cname]</code></pre>
+<p>answer 字段形状相同，只是 <code>a=ssrc</code> 的 cname 写成 <code>rustrtc-cname-[ssrc]</code>，且没有指纹或 ICE 属性。08:35:09 JST 的实测对比是：</p>
+<div class="table-scroll"><table>
+<thead><tr><th>观察项</th><th><code>enable_latching = true</code></th><th><code>enable_latching = false</code></th></tr></thead>
+<tbody>
+<tr><td>Connected</td><td>true</td><td>true</td></tr>
+<tr><td>占位发送前，回程是否到达 SDP 原端口</td><td>true</td><td>true</td></tr>
+<tr><td>占位发送的 PCMU 包数</td><td>12</td><td>12</td></tr>
+<tr><td>真实源端口是否收到回程 RTP</td><td>true</td><td>false（短超时）</td></tr>
+<tr><td>发送后 SDP 原端口是否还收到回程</td><td>false</td><td>true</td></tr>
+<tr><td>引擎是否收到 <code>MediaSample::Audio</code></td><td>是（160 字节，clock_rate 8000）</td><td>入站仍可能到达；不能单独当作 latch 成功</td></tr>
+</tbody></table></div>
+<p>这次对比把「为什么需要 latching」直接量出来了：关掉时，回程一直跟着 SDP 走；打开后，回程跟着入站 RTP 的真实源地址走。入站解包在 <code>false</code> 一侧也可能成功，因为 latching 改的是出口，不是能不能收下对方的包。</p>
+
+<h2 id="section-4">4. 先自己写，再对照参考实现</h2>
+<p>请先在全新 crate 里自己写，依赖本课固定提交上的 rustrtc，跑通后再打开参考实现。参考实现在 <a href="../practice/0027-rtp-latching/">practice/0027-rtp-latching/</a>，标明为学习用参考，不是产品，也不是上游官方示例。</p>
+<h3>4.1 脚手架（先自己填）</h3>
+<pre><code class="language-rust">fn sip_latch_config(enable_latching: bool) -&gt; RtcConfiguration {
+    let mut config = RtcConfiguration::sip();
+    // TODO: 只改 enable_latching。不要改 connectivity 或 keying。
+    // TODO: 只加本课实验所需字段。
+    config
+}
+
+/// 边界：吃进 offer SDP 字符串，吐出 answer SDP 字符串。
+async fn answer_from_offer_sdp(engine: &amp;PeerConnection, offer_sdp: &amp;str) -&gt; String {
+    // TODO: parse offer 字符串，set_remote，create_answer，返回 answer 字符串
+    todo!()
+}
+
+#[tokio::main]
+async fn main() {
+    // TODO: 对 enable_latching = true 与 false 各跑一次（同一程序里对比）
+    // TODO: 绑定 decoy（写入 offer 的 c=/m=）和 nat（真实发送端口）两个 UDP 套接字
+    // TODO: 引擎从 sip() 起步，只改 enable_latching，add_transceiver(Audio, SendRecv)
+    // TODO: 用构造的 offer 字符串走 answer_from_offer_sdp；打印脱敏证据（RTP/AVP，无 fingerprint，无 ICE）
+    // TODO: wait_for_connected 之后，引擎用 sample_track + RtpSender::builder 发送
+    // TODO: 先确认回程打到 decoy；再从 nat 发送连续 PCMU PT 0
+    // TODO: true 时 nat 收到回程且引擎收到 MediaSample::Audio；false 时 nat 超时、decoy 仍收到
+}</code></pre>
+<p><code>Cargo.toml</code> 依赖同一 git 固定提交：</p>
+<pre><code class="language-toml">[dependencies]
+rustrtc = { git = "https://github.com/restsend/rustrtc", rev = "f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net"] }
+bytes = "1"</code></pre>
+<p>crate 使用 <code>edition = "2024"</code>，工具链用 rustc/cargo 1.100.0。若你已有同一提交的本地克隆，可以把 git 依赖改成 path，但 SHA 必须仍是上面这一份。对端请用 UDP 套接字占位，不要再开第二个 <code>PeerConnection</code> 当「话机」。</p>
+<h3>4.2 Linux 教学电脑上实际执行过的命令</h3>
+<p>下面是本轮在 Linux 教学电脑、path 依赖参考 crate 里实际跑过的命令，不是你的本机记录。显式使用 <code>+1.100.0</code>。已发布练习目录里的 <code>Cargo.toml</code> 使用同一固定提交的 git rev，本轮没有再跑一遍 git 依赖编译。</p>
+<pre><code class="language-bash">cargo +1.100.0 build
+cargo +1.100.0 run</code></pre>
+<p>08:34:56.226–08:34:58.015 JST，<code>cargo +1.100.0 build</code> 退出码 0，<code>Finished dev profile</code> 约 1.76 秒（库与依赖已在同一次会话里编译过），保留原库三条 <code>fetch_update</code> 弃用警告。08:35:09.683–08:35:14.313 JST，<code>cargo +1.100.0 run</code> 退出码 0，<code>Finished</code> 约 0.08 秒，墙钟约 4.63 秒，打印 <code>PASS: enable_latching=true return path followed the NAT source; enable_latching=false stayed on the SDP port</code>。fresh clone 上第一次编译会更久。跑完确认用于对照的上游工作树 HEAD 仍是上述固定提交。</p>
+<p>本轮还在同一固定提交工作树里，把官方 <code>rtp_latching_test</code> 作为旁证跑过：<code>cargo +1.100.0 test --test rtp_latching_test -- --list</code> 于 08:31:57.580–08:32:05.578 JST 退出码 0，<code>Finished</code> 约 7.94 秒，列出 1 个用例 <code>test_rtp_latching</code>；<code>cargo +1.100.0 test --test rtp_latching_test -- --nocapture</code> 于 08:32:10.286–08:32:10.607 JST 退出码 0，<code>Finished</code> 约 0.24 秒，用例约 0.04 秒，<code>1 passed</code>。必须标明：该测试用 VP8 与 STUN 演示同端口换 IP，不是本课主路径。</p>
+<h3>4.3 Windows PowerShell（供你操作，不是 Windows 成功记录）</h3>
+<p>沿用已有 Git 和 Rust，不在这一课重配系统环境。目录存在就停止，不覆盖你原来的工程。</p>
+<pre><code class="language-powershell">$ErrorActionPreference = "Stop"
+$root = Join-Path $HOME "rustrtc-0027-rtp-latching"
+if (Test-Path $root) { throw "目录已存在，请换全新目录名，不要覆盖。" }
+New-Item -ItemType Directory -Path $root | Out-Null
+Set-Location $root
+# 把参考实现或你自己写的 crate 放到这个目录后：
+cargo +1.100.0 run
+if ($LASTEXITCODE -ne 0) { throw "运行失败，停止。" }</code></pre>
+<p>分享日志前，删掉完整未脱敏 SDP、地址、端口和 SSRC。本轮主路径没有 <code>a=crypto</code>；若你做了 SDES 延伸，公开摘录须写成可见的 <code>inline:&lt;redacted&gt;</code>。</p>
+
+<h2 id="section-5">5. 容易误判的边界</h2>
+<p>对称 RTP 依赖入站首包来反学地址，所以 NAT 后的客户端必须先向引擎发包。引擎不会在尚未看到真实源地址时，凭空把回程打到映射端口。这不是 ICE 或 STUN 的替代品：它只用于直接传输（<code>Sdp</code> 或 <code>IceLite</code>），也不会帮你完成候选收集或连通性检查。官方测试里的 STUN latching 是另一条「同端口换 IP」路径，不要和本课的 RTP 改端口实验混写成一种机制。</p>
+<p>README 写明：基于持续观察的 latching 是事故稳健性（过期 NAT 绑定、端口复用、零星误包），不是安全边界；外层防御仍是 SDP 与保密信令。开启 <code>probation_max_packets</code> 时，单包不会改出口；本轮默认是立即 latch，没有另做对照。设置期望 SSRC 后，只有 SSRC 匹配的流才能把出口转过去，可减少把口转到无关流。本课主路径是未认证的纯 RTP。源码注明 SRTP 包仍带着明文 RTP 头，因此 SDES 下也可以做头部检查，但本轮没有演示 SRTP latching。不要把实验室 UDP 占位当成已经认证的话机路径。</p>
+<p>也不要重讲第25课的同进程回环，或第26课的 <code>sip()+Sdes</code> 字符串交接，当作本课已经完成。那两课解决的不是 NAT 错位。对端不是话机，也不是 SIP UA；rustrtc 仍然只看见 SDP 字符串和 RTP，不处理 INVITE。</p>
+
+<h2 id="section-6">6. 交一张证据卡，独立自测</h2>
+<figure class="diagram">
+<pre>图3 · 什么算本轮证据，什么不算
+算：参考实现在 Linux 教学电脑上退出码 0（08:35:09 JST 的 cargo run）
+算：offer/answer 以 SDP 字符串交接；协议为 RTP/AVP，PCMU PT 0，无指纹、无 ICE
+算：true 时真实源端口收到回程 RTP，且引擎收到 MediaSample::Audio（160 字节，clock_rate 8000）
+算：false 时回程留在 SDP 原端口，真实源端口短超时收不到
+算：从 sip() 起步，只改 enable_latching，另加 bind_ips、PCMU 能力、显式非 0 SSRC
+不算：把官方 STUN「同端口换 IP / 不同端口不 latch」写成与本课矛盾
+不算：把实验室 UDP 占位写成话机或 SIP UA，或把 rustrtc 写成在处理 INVITE
+不算：只 Connected 或只核对 SDP；或把 false 一侧仍能收到入站音频当成 latch 成功
+不算：泄漏真实地址、端口、SSRC；真实话机、浏览器、公网、Windows 成功
+不算：已经掌握；已经穿过真实 NAT；已经把本课等同于第25/26课</pre>
+<figcaption>证据边界只对这次固定提交上的参考运行负责，不是掌握声明。</figcaption>
+</figure>
+<h3>6.1 证据卡</h3>
+<div class="table-scroll"><table>
+<thead><tr><th>项目</th><th>你要填写的证据</th></tr></thead>
+<tbody>
+<tr><td>版本与环境</td><td>上游 SHA、实际系统/工具链、是自己跑通还是只读了课文或参考实现</td></tr>
+<tr><td>配置写法</td><td>是否从 sip() 起步再只改 enable_latching；有没有改 Connectivity 或 Keying；实际加了哪些字段</td></tr>
+<tr><td>SDP 与占位</td><td>offer 是否把 c=/m= 指向与真实发送端口不同的占位端口；协议是否为 RTP/AVP；有没有误写成话机</td></tr>
+<tr><td>对比结果</td><td>true 时真实源端口是否收到回程，引擎是否收到 MediaSample::Audio；false 时原端口是否仍收到、真实源端口是否超时；退出码</td></tr>
+<tr><td>路径区分</td><td>有没有把官方 STUN 同端口测试整段抄来，或把「不同端口不 latch」误当成对称 RTP 的结论</td></tr>
+<tr><td>秘密材料</td><td>分享前是否已去掉完整未脱敏 SDP、地址、端口和 SSRC</td></tr>
+<tr><td>结论边界</td><td>已证实哪一步；有没有写成话机、SIP UA、公网 NAT 或已经掌握</td></tr>
+</tbody></table></div>
+<p>你的退出码若与本轮参考实现相同，只说明同一提交上这条环回错位路径仍然可跑，不是已经掌握。分享卡片前，删掉完整未脱敏 SDP、真实地址和端口、SSRC，以及任何密钥或 DTLS 私钥。本课不需要这些秘密来批改。</p>
+<p>可选延伸（例如 IceLite，或把 <code>keying</code> 改成 <code>Sdes</code> / <code>Dtls</code>，或显式设置 <code>probation_max_packets</code>）只需一段尝试，不是及格要求。若做，必须脱敏密钥和私钥，不要把延伸写成主路径。</p>
+<h3>6.2 八道自测</h3>
+<p>先遮住答案。每题都可单独判断，不需要等待聊天回复下一题。八道答案篇幅相同。</p>
+<h3>第1题</h3>
+<p>什么叫 NAT 下的 RTP Latching？SDP 里的地址为什么常常回不去？</p>
+<details>
+<summary>显示第1题答案</summary>
+<p>本课讲的是对称RTP：对端在SDP的c=/m=里报了内网或错误端口，实际却从NAT映射后的源地址发来首包。引擎随即把回程发到该真实源地址，这正是RFC 4961的思路。本课用同进程里的UDP套接字占位来模拟这种端口地址错位，并不是一部话机，也并不教SIP方法。</p>
+</details>
+<h3>第2题</h3>
+<p>本课主路径从哪套配置起步，改哪个字段？官方测试的起点是什么？</p>
+<details>
+<summary>显示第2题答案</summary>
+<p>从sip()起步，只改enable_latching，选路仍是Sdp，密钥仍是None。sip()默认latching为false，必须显式打开。官方测试也从sip()打开latching，但用视频和STUN，并且是同一端口换地址，不要整段抄来当本课音频实验。</p>
+</details>
+<h3>第3题</h3>
+<p>本课怎样才算跑通？只 Connected 或只核对 SDP 可以吗？</p>
+<details>
+<summary>显示第3题答案</summary>
+<p>通过标准是同一程序里对比两次：true时真实NAT端口收到回程RTP，且引擎收到MediaSample::Audio；false时回程仍打到SDP原端口，NAT端口在短超时内收不到。只等到Connected，或者只看到RTP/AVP，都不算证明已经latch。</p>
+</details>
+<h3>第4题</h3>
+<p>官方测试里「不同端口不会 latch」和本课改端口的实验是否矛盾？</p>
+<details>
+<summary>显示第4题答案</summary>
+<p>并不矛盾。官方测试走ICE层STUN latching：只在相同端口、不同IP时改选中地址，所以换端口不会latch。本课走IceConn收到RTP后的对称RTP latching，在NAT改写端口时只要SSRC能够匹配，就可以把回程发送目标改到该真实源地址。</p>
+</details>
+<h3>第5题</h3>
+<p>为什么对端必须先发包？Latching 是不是 ICE 或 STUN 的替代品？</p>
+<details>
+<summary>显示第5题答案</summary>
+<p>对称RTP靠入站首包反学源地址，所以NAT后的客户端必须先向引擎发包，引擎才能把回程改到映射端口。它不是ICE或STUN的替代品，只用于直接传输（Sdp或IceLite）。官方测试另用STUN演示同端口换IP，那只是另一条路径，切勿把两条路径混写成同一种机制。</p>
+</details>
+<h3>第6题</h3>
+<p>未认证的纯 RTP 下，latch 有怎样的安全边界？它和 SRTP 怎么配合？</p>
+<details>
+<summary>显示第6题答案</summary>
+<p>README写明：基于持续观察的latching是事故稳健性，不是安全边界；外层防御仍是SDP与保密信令。开启probation时单包不会改出口。本课主路径走纯RTP；SRTP仍带明文RTP头，源码注明SDES下也可检查。不要把实验室占位当成已认证的真实话机。</p>
+</details>
+<h3>第7题</h3>
+<p>实验室里的 UDP 占位能写成话机或 SIP UA 吗？要不要重做第25、26课？</p>
+<details>
+<summary>显示第7题答案</summary>
+<p>不能。对端是同进程的UDP套接字，只用来模拟错误端口与真实源端口，不是话机或SIP UA。rustrtc只看见SDP字符串和RTP，不处理INVITE。第25课是回环，第26课是SDP交接加SDES，本课增量是latching对比，不要把旧课抄成已掌握NAT。</p>
+</details>
+<h3>第8题</h3>
+<p>分享日志时要脱敏什么？Windows 命令算不算本轮成功记录？</p>
+<details>
+<summary>显示第8题答案</summary>
+<p>公开日志须把地址、端口、SSRC写成占位符；若出现a=crypto，密钥写成inline:&lt;redacted&gt;。本轮主路径是纯RTP，没有密钥。Windows命令只供你操作，不是成功记录。也不要把官方测试的真实地址写入公开材料。本课验证的是环回错位，并非公网。</p>
+</details>
+<h3>6.3 间隔回忆与来源</h3>
+<p>明天先不看代码，写出本课的通过标准（同一程序里对比 <code>enable_latching</code> 为 true 与 false：true 时真实源端口收到回程且引擎收到 <code>MediaSample::Audio</code>，false 时回程留在 SDP 原端口；只 Connected 或只核对 SDP 不算），并画出“错位 offer → answer → 先到 decoy → 占位从另一端口发包 → 回程改口或留在原处”的顺序。隔一天再默写：主路径从 <code>sip()</code> 只改 <code>enable_latching</code>；官方 STUN 测试是同端口换 IP，不是本课改端口的对称 RTP；分享前必须脱敏地址、端口和 SSRC。可以把你的证据卡发来，再针对实际缺口继续提问，不因课文已经写完就自动记为掌握。</p>
+<ul>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L977-L989">RtcConfiguration::sip() 977–989行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L801-L806">enable_latching 801–806行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L1042">默认 false 1042行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L1134-L1138">builder 1134–1138行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L669">bind_ips 669行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L150-L157">Connectivity::Sdp 150–157行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L161-L164">is_direct 161–164行</a>。</li>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L2976-L2984">new_media_transport 2976–2984行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L591-L608">enable_latch_on_rtp 591–608行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L1014-L1061">入站 RTP 1014–1061行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L610-L615">set_expected_ssrc 610–615行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L318-L324">commit_latch 318–324行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L20-L29">probation 20–29行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L1134-L1137">srcAddr / relatchCount 1134–1137行</a>。</li>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/mod.rs#L3779-L3808">ICE 层 STUN latching 3779–3808行</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/tests/rtp_latching_test.rs#L118-L120">官方 rtp_latching_test.rs 118–120、223、275–294行</a>。起步是 <code>sip()</code>，但走 STUN 同端口换 IP。</li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc4961.html">RFC 4961</a>：Symmetric RTP / Symmetric RTCP。<a href="https://www.rfc-editor.org/rfc/rfc3264.html#section-3">RFC 3264 §3</a>：offer/answer。<a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-3">RFC 3550 §3</a>：SSRC。</li>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/README.md#L304-L315">README RTP Latching 304–315行</a>。</li>
+<li><a href="0025-audio-loopback.html">第25课</a>、<a href="0026-sip-audio-media.html">第26课</a>：对照用，不把上一课结论抄到这里。</li>
+<li><a href="../assets/0027-rtp-latching/VALIDATION.md">本轮脱敏验证摘要</a>：Linux 教学电脑上参考实现的运行结果。不是用户本机运行记录。</li>
+<li><a href="../assets/0027-rtp-latching/sdp-excerpts.md">脱敏 SDP 摘录</a>：参考程序的字段摘录，不是官方示例，也不是一次电话。</li>
+<li><a href="../practice/0027-rtp-latching/">参考实现</a>：先自己写，再对照。</li>
+</ul>
+</main><nav class="next"><a href="0026-sip-audio-media.html">上一课：0026 从 SIP 会话的 SDP 收发音频媒体</a><a href="../index.html">返回课程目录</a></nav><footer>仅 Linux 教学电脑已跑过标明来源的参考实现（本轮退出 0，并完成 enable_latching true/false 对比）。Windows、真实话机、浏览器、公网未测。版本及证据边界见正文。</footer></body></html>
