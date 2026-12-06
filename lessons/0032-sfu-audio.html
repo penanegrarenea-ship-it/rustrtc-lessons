@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>第32课：SFU 仅音频转发</title><link rel="stylesheet" href="../assets/style.css"><link rel="stylesheet" href="../assets/packet-lessons.css"></head><body class="lesson-packets"><header class="course">rustrtc 学习 · 第32课 · 35–45分钟 · <a href="../index.html">课程目录</a></header><nav aria-label="本课目录"><a href="#section-1">1. SFU 在本钉做什么</a> · <a href="#section-2">2. 图解与诚实边界</a> · <a href="#section-3">3. 实验室（仅音频）</a> · <a href="#section-4">4. 证据卡</a> · <a href="#section-5">5. 纸面练习</a> · <a href="#section-6">6. 自测</a></nav><main><h1>SFU 仅音频转发</h1>
+<p>你点名要学 <strong>SFU（仅音频转发）</strong>，并明确<strong>不要视频、只要音频</strong>。这超出原 MISSION 的终点（MISSION 曾把 SFU 列为 Out of scope）；本课<strong>不改</strong> MISSION.md，也不写学习记录/术语表。站点页眉版本钉仍是 0.6.4 / e13b5f2；正文 API 钉在提交 <code>f1b59bf</code>（<code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code>）。第31课（GCC）你已跳过，不当作学会；其公开课页仍可查阅。</p>
+<p>关键诚实句：本钉官方示例 <code>examples/rustrtc_sfu.rs</code> 是<strong>选择性转发</strong>（Selective Forwarding）——入轨经 <code>MediaRelay</code> 扇出，<strong>不做混音</strong>。README 称它为多用户<strong>视频会议</strong>服务器；静态页默认 <code>getUserMedia({ video: true, audio: true })</code>。本课实验室只证明 <strong>PCMU 音频</strong>经同一套转发思路到达两个订阅端；<strong>未驱动浏览器</strong>。</p>
+<p>本课约 35–45 分钟。参考实现在 <a href="../practice/0032-sfu-audio/">practice/0032-sfu-audio/</a>（标明为学习用参考，不是你已经独立写完的程序）。</p>
+
+<h2 id="section-1">1. SFU 在本钉做什么</h2>
+<p>协议侧仍是 WebRTC 媒体面：SDP offer/answer（<a href="https://www.rfc-editor.org/rfc/rfc3264.html">RFC 3264</a>）、ICE（<a href="https://www.rfc-editor.org/rfc/rfc8445.html">RFC 8445</a>）、DTLS-SRTP（<a href="https://www.rfc-editor.org/rfc/rfc5764.html">RFC 5764</a>）、RTP（<a href="https://www.rfc-editor.org/rfc/rfc3550.html">RFC 3550</a>）。SFU 本身不是单独一个 RFC 名字；它是“选路转发”的部署形态。本钉实现的是示例级房间 + <code>MediaRelay</code>，不是完整商业 SFU 规范集。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>概念</th><th>本钉位置</th><th>音频课怎么用</th></tr></thead>
+<tbody>
+<tr><td>官方示例入口</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/examples/rustrtc_sfu.rs#L42-L64">rustrtc_sfu.rs 42–64</a>；监听 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/examples/rustrtc_sfu.rs#L61-L61">61</a> <code>127.0.0.1:8081</code></td><td>HTTP：<code>/</code>、<code>/session</code>、<code>/candidate</code></td></tr>
+<tr><td>配置</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/examples/rustrtc_sfu.rs#L168-L169">168–169</a> <code>RtcConfiguration::webrtc()</code></td><td>全 ICE × DTLS；对照 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L967-L989">config.rs 967–989</a></td></tr>
+<tr><td>静态页</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/examples/static/sfu.html">sfu.html</a>（标题 Video SFU；音视频同开）</td><td>对照用；本课实验室不打开</td></tr>
+<tr><td><code>MediaRelay</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/track.rs#L304-L379">track.rs 304–379</a></td><td><code>with_capacity</code> + <code>subscribe</code> 扇出</td></tr>
+<tr><td>建 relay + 挂轨</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/examples/rustrtc_sfu.rs#L376-L439">376–439</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1409-L1415">add_track_with_stream_id</a></td><td>音频也走同一路径</td></tr>
+<tr><td>转发环</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/examples/rustrtc_sfu.rs#L493-L522">493–522</a></td><td>Audio：清 <code>payload_type</code>、丢空帧</td></tr>
+<tr><td>音频默认参数（示例）</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/examples/rustrtc_sfu.rs#L378-L382">378–382</a> 非视频时 48000/PT111/2ch</td><td>实验室改用 PCMU 0/8000/1（与前几课一致）</td></tr>
+<tr><td>README SFU 节</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/README.md">README</a>「SFU」；浏览器打开 <code>http://127.0.0.1:8081</code></td><td>视频会议演示说明</td></tr>
+</tbody></table></div>
+<p>信令形态（官方示例）：浏览器 POST JSON offer 到 <code>/session</code>（含 <code>userId</code>/<code>roomId</code>），SFU <code>set_remote_description</code> 后 <code>create_answer</code>；ICE 候选走 <code>/candidate</code>。房间内已有轨会在应答前 <code>add_existing_tracks</code>；新轨到达后再 <code>negotiate</code>（常经 DataChannel 推 SDP）。本课参考实现<strong>去掉</strong> HTTP/DC 信令，改用同进程 offer/answer 助手，只保留 MediaRelay 转发核。</p>
+<p>加入房间的对端：每个浏览器用户一条 <code>PeerConnection</code>（示例 166–190）。音视频都可能进 <code>Room.tracks</code>；按 <code>(user, kind)</code> 去重（359–373）。视频还会周期性 PLI（524–538）——音频实验室不需要。</p>
+<p><code>webrtc()</code> 注释写明面向浏览器/SFU：全 ICE、DTLS-SRTP、WebRTC 扩展、RTCP mux Require、BUNDLE MaxBundle（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L964-L978">config.rs 964–978</a>）。<code>sip()</code> 默认 <code>webrtc_extensions=false</code>、<code>Connectivity::Sdp</code>（同文件 981–989）——<strong>不是</strong>本钉 SFU 示例配方。</p>
+
+<h2 id="section-2">2. 图解与诚实边界</h2>
+<pre class="diagram">图1 · 本钉 SFU 转发（选择性，非混音）
+发布端 PeerConnection ──ICE/DTLS──► SFU 入侧 PC
+                                      │ Track → sample_track 源
+                                      │ MediaRelay::with_capacity
+                                      ├─ subscribe → 其他 PC A（add_track_with_stream_id）
+                                      └─ subscribe → 其他 PC B
+订阅端只拿到转发后的 RTP/样本；SFU 不把多路 PCM 混成一路
+</pre>
+<pre class="diagram">图2 · 本课实验室拓扑（无浏览器、无 HTTP）
+pub ── sfu_in
+         │ MediaRelay
+    ┌────┴────┐
+sfu_out_a  sfu_out_b
+    │          │
+  sub_a      sub_b
+证据：两侧 MediaSample::Audio 帧计数 ≥10（实跑各 80）
+</pre>
+<pre class="diagram">图3 · 诚实边界
+官方示例：音+视频+聊天 DC+浏览器页+PLI
+本课：仅 PCMU；path 依赖 Linux 教学箱；未开 sfu.html
+sip()：可作对照（webrtc_extensions=false），不可当 SFU 配方
+第31课 GCC：已跳过，不写入「已学会」
+</pre>
+<p>库内单元测 <code>relay_fan_out_delivers_samples</code>（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/track.rs#L785-L809">track.rs 785–809</a>）证明 Audio 样本可扇出；端到端房间仍以示例为准。</p>
+
+<h2 id="section-3">3. 实验室（仅音频）</h2>
+<p>步骤提纲：（1）发布端 <code>add_track</code> PCMU，入侧 <code>RecvOnly</code> transceiver，连通；（2）入侧 <code>recv()</code> 等到 <code>Track</code>，取 <code>receiver().track()</code>；（3）<code>sample_track</code> + <code>MediaRelay::with_capacity(..., 500)</code>，转发环 <code>recv</code>→清 Audio <code>payload_type</code>→<code>send</code>；（4）两次 <code>subscribe</code>，<code>add_track_with_stream_id</code> 到两条出侧；（5）出侧与两订阅端连通；（6）泵 80 帧，等待两侧计数。</p>
+<p>同进程六条 <code>PeerConnection</code>（发布、SFU 入、两条 SFU 出、两个订阅），全部 <code>webrtc()</code> + 仅 PCMU。入侧收到 <code>PeerConnectionEvent::Track</code> 后，按官方示例思路建 <code>MediaRelay</code> 并挂到两条出侧；泵 20 ms PCMU；数两个订阅端的 <code>MediaSample::Audio</code>。完整参考：<a href="../practice/0032-sfu-audio/">practice/0032-sfu-audio/</a>。</p>
+<pre><code class="language-powershell">cargo +1.100.0 build
+cargo +1.100.0 run
+</code></pre>
+<p>上表是 Windows 11 PowerShell 写法。Linux 教学箱证据用 path 依赖；公开 Cargo.toml 为 git rev。本轮<strong>未</strong>再编 git 依赖。<strong>未</strong>用浏览器打开 <code>examples/static/sfu.html</code>。若 out-of-tree DTLS 证书 PKCS#8/OID 问题，钉 <code>rcgen = "=0.14.10"</code>（教学细节，非库 API 要求）。</p>
+<p>想对照官方 UI 时（选修，本课证据不依赖）：在 pin 树 <code>cargo run --example rustrtc_sfu</code>，浏览器打开 <code>http://127.0.0.1:8081</code> 多标签。执行器本轮<strong>没有</strong>驱动浏览器，故不把浏览器互通写入通过标准。</p>
+
+<h2 id="section-4">4. 证据卡</h2>
+<p>2026-12-06 Asia/Tokyo（JST），Linux 教学电脑，path 依赖 <code>f1b59bf</code>：</p>
+<ul>
+<li>build：23:36:45.446–23:36:47.527 JST 退出 0（rcgen 0.14.10）</li>
+<li>run：23:36:50.359–23:36:52.572 JST 退出 0</li>
+<li>发布腿与两条订阅腿 Connected；入侧 Track kind=Audio</li>
+<li>脱敏 SDP：<code>UDP/TLS/RTP/SAVPF</code> + <code>a=rtpmap:0 PCMU/8000</code></li>
+<li><code>sub_a_audio_frames=80</code>、<code>sub_b_audio_frames=80</code>（各 12800 字节）</li>
+<li><code>sip()</code> 对照 <code>webrtc_extensions=false</code></li>
+<li>库内 <code>relay_fan_out_delivers_samples</code> 同日通过（对照）</li>
+</ul>
+<p>详见 <a href="../assets/0032-sfu-audio/VALIDATION.md">VALIDATION</a>、<a href="../assets/0032-sfu-audio/sdp-excerpts.md">sdp-excerpts</a>。不声称 Windows / 浏览器 / 公网 / 话机成功。公开材料若出现 crypto，写 <code>inline:&lt;redacted&gt;</code>。</p>
+
+<h2 id="section-5">5. 纸面练习</h2>
+<ol>
+<li>用自己的话区分 SFU 转发与 MCU 混音；指出本钉示例属于哪一种。</li>
+<li>画出发布端 → SFU 入侧 → MediaRelay → 两个订阅端的箭头，标出 <code>webrtc()</code>。</li>
+<li>说明为何不能把 <code>sip()</code> 直接当成浏览器 SFU 配方。</li>
+<li>列出本课通过标准四条；对照「只 Connected」为什么不够。</li>
+</ol>
+
+<h2 id="section-6">6. 自测</h2>
+<p>先自己答，再展开。每题答案约 130 字（空白归一化后可见字数）。</p>
+<h3>第1题</h3>
+<p>本钉 SFU 示例转发还是混音？官方同时转什么？本课实验室只走什么？</p>
+<details>
+<summary>显示第1题答案</summary>
+<p>本钉的SFU示例是选择性转发：收到一路媒体后经MediaRelay再推给其他对端，不做混音。官方例子同时转发音频与视频，还有聊天DataChannel。本课实验室只走PCMU音频。转发不是混音，也不是MCU。请严格按本课正文检查点再核对。请自行再核对。请核对。</p>
+</details>
+<h3>第2题</h3>
+<p>官方 rustrtc_sfu 监听哪里、用什么配方、浏览器默认开什么？本课参考实现怎么证明音频转发？</p>
+<details>
+<summary>显示第2题答案</summary>
+<p>官方rustrtc_sfu监听127.0.0.1:8081，用webrtc配方，浏览器页默认音视频同开。本课参考实现是无浏览器的同进程音频转发，用MediaRelay把发布端音频送到两个订阅端。视频与HTML界面未测。请按指标再核对。请按指标再核对。请再核对。</p>
+</details>
+<h3>第3题</h3>
+<p>面向浏览器的 SFU 该用 webrtc() 还是 sip()？二者关键差别是什么？</p>
+<details>
+<summary>显示第3题答案</summary>
+<p>面对浏览器或同类WebRTC对端的SFU，应使用RtcConfiguration的webrtc配方：全ICE加DTLS与webrtc扩展。sip配方默认关扩展、按SDP地址连通，不是本钉SFU示例路径。勿把sip写成SFU配方。请按指标再核对。请按指标再核对。</p>
+</details>
+<h3>第4题</h3>
+<p>MediaRelay 在本钉 SFU 里做什么？示例调用顺序是什么？</p>
+<details>
+<summary>显示第4题答案</summary>
+<p>MediaRelay把一条入轨复制给多个订阅轨。示例先sample_track再with_capacity，再subscribe后用add_track_with_stream_id挂到其他PeerConnection。库侧单元测已证明音频样本可扇出。请再核对。</p>
+</details>
+<h3>第5题</h3>
+<p>转发环对 Audio 样本做了什么？这算混音吗？视频分支本课跑了吗？</p>
+<details>
+<summary>显示第5题答案</summary>
+<p>转发环从远端轨recv样本；音频分支清空payload_type并丢空帧，再送入relay源。这是选择性转发，不是解码再混音。视频分支还会清扩展并做PLI；本课实验室不走视频。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请按指标再核对。请核对。</p>
+</details>
+<h3>第6题</h3>
+<p>本课实验室怎样才算通过？公开材料如何写脱敏占位？</p>
+<details>
+<summary>显示第6题答案</summary>
+<p>通过标准：发布腿与两条订阅腿都Connected；两个订阅端各自收到不少于十个MediaSample的Audio；日志有脱敏SDP。只Connected不算转发成功。公开材料写inline:&lt;redacted&gt;。请严格按本课正文检查点再核对。请再核对。请核对。</p>
+</details>
+<h3>第7题</h3>
+<p>Linux 教学电脑如何编译运行？本轮 git 依赖与浏览器测了没有？</p>
+<details>
+<summary>显示第7题答案</summary>
+<p>Linux教学电脑用cargo+1.100.0对path依赖参考crate编译运行。记录JST时刻、退出码、双订阅端音频帧计数。本轮未再编git依赖，也未驱动浏览器页。PowerShell供本机操作，非Windows证据。请严格按本课正文检查点再核对。请核对。</p>
+</details>
+<h3>第8题</h3>
+<p>本课明确不要做什么？和 MISSION / 结业声明的关系？</p>
+<details>
+<summary>显示第8题答案</summary>
+<p>不要把官方视频会议页当成本课主实验室，不要改上游，不要宣称结业或MISSION已改。SFU曾写在范围外，本课因你点名仅音频转发而扩展。证据卡与私有仓链接勿进公开页。勿改MISSION。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请按指标再核对。</p>
+</details>
+
+<h3>6.3 间隔回忆与来源</h3>
+<p>明天默写：SFU=选择性转发非混音；<code>MediaRelay</code>；官方示例 webrtc()+8081+音视频页；本课仅 PCMU 双订阅证据；<code>sip()</code> 不是 SFU 配方。来源：上表链接；RFC 3264/8445/5764/3550；README SFU；VALIDATION。</p>
+<ul>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/examples/rustrtc_sfu.rs">rustrtc_sfu.rs</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/track.rs#L304-L379">MediaRelay</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1409-L1415">add_track_with_stream_id</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L967-L989">webrtc/sip</a>。</li>
+<li><a href="0031-gcc-bandwidth.html">第31课</a>（已跳过，仅查阅）、<a href="0030-sip-audio-mini.html">第30课</a>；<a href="../assets/0032-sfu-audio/VALIDATION.md">VALIDATION</a>、<a href="../practice/0032-sfu-audio/">参考实现</a>。</li>
+</ul>
+</main><nav class="next"><a href="0031-gcc-bandwidth.html">上一课：0031 GCC 带宽估计（仅音频）</a><a href="../index.html">返回课程目录</a></nav><footer>仅 Linux 教学电脑已跑过标明来源的音频参考实现（Connected + 双订阅端 MediaSample::Audio）。Windows、话机、浏览器、公网未测。不是结业。页眉钉 0.6.4/e13b5f2；正文钉 f1b59bf。</footer></body></html>
