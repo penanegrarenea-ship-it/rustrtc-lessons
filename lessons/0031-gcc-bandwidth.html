@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>第31课：GCC 带宽估计（仅音频）</title><link rel="stylesheet" href="../assets/style.css"><link rel="stylesheet" href="../assets/packet-lessons.css"></head><body class="lesson-packets"><header class="course">rustrtc 学习 · 第31课 · 35–45分钟 · <a href="../index.html">课程目录</a></header><nav aria-label="本课目录"><a href="#section-1">1. GCC 在本钉怎么跑</a> · <a href="#section-2">2. 图解与音频诚实边界</a> · <a href="#section-3">3. 实验室（仅音频）</a> · <a href="#section-4">4. 证据卡</a> · <a href="#section-5">5. 纸面练习</a> · <a href="#section-6">6. 自测</a></nav><main><h1>GCC 带宽估计（仅音频）</h1>
+<p>你点名要学 <strong>GCC 带宽估计</strong>，并明确<strong>不要视频、只要音频</strong>。这超出原 MISSION 的「最后独立小程序」终点（MISSION 曾把 GCC 列为 Out of scope）；本课<strong>不改</strong> MISSION.md，也不写学习记录/术语表。站点页眉版本钉仍是 0.6.4 / e13b5f2；正文 API 钉在提交 <code>f1b59bf</code>（<code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code>）。</p>
+<p>关键诚实句：本钉的 GCC 是<strong>简化的发送端估计</strong>——吃 TWCC 反馈，更新 <code>target_bitrate</code>；<strong>库不自己限速</strong>。官方回环测 <code>tests/gcc_twcc.rs</code> 主路径是 VP8 视频。音频上你能观测协商与估计变化；PCMU 仍是约 64 kbps CBR，估计数字是视频尺度（起点 1 Mbps、下限 150 kbps）。</p>
+<p>本课约 35–45 分钟。参考实现在 <a href="../practice/0031-gcc-bandwidth/">practice/0031-gcc-bandwidth/</a>（标明为学习用参考）。</p>
+
+<h2 id="section-1">1. GCC 在本钉怎么跑</h2>
+<p>协议侧：Google Congestion Control 思路见 <a href="https://datatracker.ietf.org/doc/html/draft-ietf-rmcat-gcc-02">draft-ietf-rmcat-gcc</a>（时延梯度 + 丢包）。传输层反馈常用 transport-wide CC：扩展 URI 与 RTCP feedback 见 <a href="https://datatracker.ietf.org/doc/html/draft-holmer-rmcat-transport-wide-cc-extensions-01">draft-holmer-rmcat-transport-wide-cc-extensions-01</a>；标准化方向还有 <a href="https://www.rfc-editor.org/rfc/rfc8888.html">RFC 8888</a>（本钉实现的是 TWCC/RTPFB 路径，不是让你改实现去对齐 8888）。旧式 REMB 仍可解析/日志，但启用 GCC 后估计器吃的是 TWCC。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>概念</th><th>本钉位置</th><th>音频课怎么用</th></tr></thead>
+<tbody>
+<tr><td><code>enable_gcc</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L630-L637">config.rs 630–637</a></td><td>默认 true；还要 <code>webrtc_extensions</code></td></tr>
+<tr><td><code>webrtc_extensions</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L619-L626">config.rs 619–626</a></td><td><code>webrtc()</code> 为 true；<code>sip()</code> 为 false</td></tr>
+<tr><td><code>webrtc()</code> / <code>sip()</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L964-L989">config.rs 964–989</a></td><td>本课主路径用 <code>webrtc()</code>；对照 <code>sip()</code></td></tr>
+<tr><td>估计器</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/gcc.rs#L1-L17">gcc.rs 1–17</a>；常量 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/gcc.rs#L29-L34">29–34</a></td><td>START=1e6，MIN=1.5e5，MAX=1e7</td></tr>
+<tr><td>TWCC 生成</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/twcc_feedback.rs#L1-L13">twcc_feedback.rs 1–13</a>；100 ms <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/twcc_feedback.rs#L26-L27">26–27</a></td><td>接收端周期性反馈</td></tr>
+<tr><td>extmap</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/sdp.rs#L10-L11">TRANSPORT_CC_URI</a>；写入 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L6241-L6255">peer_connection.rs 6241–6255</a></td><td>音频 m= 也可协商</td></tr>
+<tr><td>挂上估计器</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1471-L1478">peer_connection.rs 1471–1478</a></td><td><strong>仅当该媒体 NACK 开启</strong></td></tr>
+<tr><td>读取估计</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L7563-L7581">target_bitrate / subscribe</a></td><td>应用自己改编码器</td></tr>
+<tr><td>默认音频 rtcp_fbs</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L223-L252">AudioCapability 空 rtcp_fbs</a></td><td>默认不挂估计器；须加 <code>nack</code></td></tr>
+</tbody></table></div>
+<p>更新规则（简化）：丢包比 &gt;10% 或时延斜率过高 → ×0.85（不低于 MIN）；斜率过低 → ×1.08；否则加性爬升。见 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/gcc.rs#L130-L167">gcc.rs 130–167</a>。README 也写明库不限速：应用 <code>subscribe_target_bitrate</code>（README Bandwidth Estimation 节，同提交）。</p>
+
+<h2 id="section-2">2. 图解与音频诚实边界</h2>
+<figure class="diagram">
+<pre>图1 · 本钉 GCC 环（音频可走同一环）
+发送端 RTP + transport-cc 序号
+        │
+        ▼
+接收端 TwccFeedbackGenerator（约 100ms）── RTCP TransportWideCc ──► GccBandwidthEstimator
+                                                                         │
+                                                                         ▼
+                                                              target_bitrate watch
+                                                                         │
+                                                              应用（可选）改编码器
+库不限速；PCMU CBR 约 64kbps 不变；估计数字仍是视频尺度</pre>
+<figcaption>官方 e2e 测是视频；音频课只要求观测协商与估计离开 START。</figcaption>
+</figure>
+<figure class="diagram">
+<pre>图2 · 配方对照（本课）
+webrtc() + enable_gcc + webrtc_extensions
+  + 音频 rtcp_fbs 含 "nack"  → 有 extmap + 有 target_bitrate
+sip() + enable_gcc（扩展关） → offer 无 transport-wide-cc
+webrtc() + enable_gcc 但音频 rtcp_fbs=[] → 可能有 extmap，但 target_bitrate=None</pre>
+<figcaption>第三行是本钉耦合：估计器挂在 NACK 分支里，不是「音频不能 GCC」。</figcaption>
+</figure>
+<p>Opus：应用<strong>可以</strong>按估计改码率，库不会替你改。PCMU：载荷速率固定。不要把 VP8 实验室当音频配方抄。</p>
+
+<h2 id="section-3">3. 实验室（仅音频）</h2>
+<p>同进程两个 <code>PeerConnection</code>，<code>webrtc()</code>，只加 PCMU 音频；给 <code>AudioCapability::pcmu()</code> 加上 <code>rtcp_fbs = ["nack"]</code>；泵 20 ms 帧；等 <code>target_bitrate != START_BITRATE_BPS</code>；再对照 <code>sip()</code> offer 无 transport-cc。完整参考：<a href="../practice/0031-gcc-bandwidth/">practice/0031-gcc-bandwidth/</a>。</p>
+<pre><code># PowerShell（练习目录）
+cargo +1.100.0 build
+cargo +1.100.0 run
+</code></pre>
+<p>Linux 教学箱证据用 <strong>path 依赖</strong>固定提交工作树跑通；公开 <code>Cargo.toml</code> 写 git rev。本轮<strong>未</strong>再编 git 依赖。若 out-of-tree 创建 <code>webrtc()</code> 时 DTLS 证书报 PKCS#8 / OID <code>1.2.840.10045.3.1.7</code>，把直接依赖 <code>rcgen</code> 钉在 <code>=0.14.10</code>（教学细节，不是库 API 要求；参考 <code>Cargo.toml</code> 注释）。</p>
+
+<h2 id="section-4">4. 证据卡</h2>
+<p>2026-12-06 Asia/Tokyo（JST），Linux 教学电脑，path 依赖 <code>f1b59bf</code>：</p>
+<ul>
+<li><code>cargo +1.100.0 build</code>：16:30:34–16:30:36 JST 退出 0（rcgen 钉 0.14.10 后）；此前 0.14.11 会在 <code>PeerConnection::new(webrtc())</code> 恐慌。</li>
+<li>最终跑 16:35:37.660–16:35:37.931 JST，退出 0，墙钟约 0.27 s。</li>
+<li>双方 Connected；音频 m= 有 <code>a=extmap:[id] …transport-wide-cc…</code> 与 <code>a=rtcp-fb:0 nack</code>。</li>
+<li><code>initial target_bitrate=Some(1000000)</code>；随后 <code>GCC-AUDIO-OK target_bitrate=722500</code>（离开 START）。</li>
+<li>对照：<code>sip()+enable_gcc</code> 的 offer <code>transport-cc_in_offer=false</code>。</li>
+<li>官方视频测 <code>gcc_loop_runs_over_loopback</code> 同日亦通过（对照，不是本课主路径）。</li>
+</ul>
+<p>脱敏 SDP 摘录见 <a href="../assets/0031-gcc-bandwidth/sdp-excerpts.md">sdp-excerpts.md</a>；完整摘要见 <a href="../assets/0031-gcc-bandwidth/VALIDATION.md">VALIDATION</a>。不声称 Windows / 浏览器 / 公网 / 话机成功。公开材料若出现 crypto，写 <code>inline:&lt;redacted&gt;</code>（本课主路径是 DTLS，无 <code>a=crypto</code>）。</p>
+
+<h2 id="section-5">5. 纸面练习</h2>
+<ol>
+<li>不看代码，写出：谁生成 TWCC、谁更新 <code>target_bitrate</code>、库会不会限速。</li>
+<li>解释为何 <code>sip()</code> 默认看不到 transport-cc，即使 <code>enable_gcc=true</code>。</li>
+<li>解释为何默认 PCMU 的 <code>target_bitrate</code> 可能是 <code>None</code>，以及实验室为何加 <code>nack</code>。</li>
+<li>PCMU 与 Opus 各自对「估计变了」能做什么、不能做什么。</li>
+</ol>
+
+<h2 id="section-6">6. 自测</h2>
+<p>先遮住答案。八道答案经空白归一化后可见长度均为 130，长度不作提示。</p>
+
+<h3>第1题</h3>
+<p>本钉 GCC 估计的是什么？库会不会自己限速？官方回环主测是音频还是视频？</p>
+<details>
+<summary>显示第1题答案</summary>
+<p>本课讲的GCC是rustrtc里简化的发送端带宽估计：读TWCC反馈，用时延梯度与丢包守卫更新target_bitrate。库不自己限速，应用用subscribe_target_bitrate驱动编码器。官方回环测是视频；本课只做音频观测。先自测再对照。核对。</p>
+</details>
+
+<h3>第2题</h3>
+<p>时延梯度与丢包守卫大致怎么改估计？START / MIN / MAX 数量级说明什么？</p>
+<details>
+<summary>显示第2题答案</summary>
+<p>时延侧用趋势线回归收包间隔斜率；斜率过高乘零点八五降速，过低乘一点零八恢复，中间按秒加性爬升约五万比特。丢包大于百分之十也按降速处理。起点一百万、下限十五万、上限一千万比特每秒，注释写明视频尺度。先自测再对照。请自行再核对。勿越本课范围。请按指标再核对。核对。</p>
+</details>
+
+<h3>第3题</h3>
+<p><code>enable_gcc</code> 与 <code>webrtc_extensions</code> 各管什么？为何本课主路径用 <code>webrtc()</code> 而对照 <code>sip()</code>？</p>
+<details>
+<summary>显示第3题答案</summary>
+<p>enable_gcc默认真，但transport-cc与TWCC反馈还要webrtc_extensions为真。webrtc()满足；sip()关掉扩展，即使enable_gcc仍无transport-cc。本课主路径用webrtc()加纯音频。请自行再核对。</p>
+</details>
+
+<h3>第4题</h3>
+<p>为什么默认音频可能拿不到 <code>target_bitrate</code>？实验室为什么要给 PCMU 加 <code>nack</code>？</p>
+<details>
+<summary>显示第4题答案</summary>
+<p>add_track只在该媒体启用NACK时挂上GccBandwidthEstimator。默认AudioCapability的rtcp_fbs为空，故纯PCMU时target_bitrate常为None。实验室须给音频加上nack；这是本钉耦合。请自行再核对。</p>
+</details>
+
+<h3>第5题</h3>
+<p>PCMU 与 Opus 面对 <code>target_bitrate</code> 变化时，分别能做什么？</p>
+<details>
+<summary>显示第5题答案</summary>
+<p>PCMU是约六万四千比特每秒的恒定码率，估计再变也不改载荷速率。Opus可由应用按估计改码率，库不会替你改。MIN注释写视频不可用阈值。勿把视频API抄成音频配方。先自测再对照参考实现。请按指标再核对。保持音频主线。勿越本课范围。请自行再核对。请按指标再核对。</p>
+</details>
+
+<h3>第6题</h3>
+<p>本课实验室怎样才算通过？公开材料如何写脱敏占位？</p>
+<details>
+<summary>显示第6题答案</summary>
+<p>通过标准：两端Connected；协商到transport-cc；sender.target_bitrate从START挪开；日志有脱敏SDP与估计值。只Connected不算。Windows命令只供操作。公开材料写inline:&lt;redacted&gt;。请核对。</p>
+</details>
+
+<h3>第7题</h3>
+<p>Linux 教学电脑如何编译运行？本轮 git 依赖编过没有？Windows 命令算不算成功记录？</p>
+<details>
+<summary>显示第7题答案</summary>
+<p>Linux教学电脑用cargo+1.100.0对path依赖参考crate编译运行。记录JST时刻、退出码、Connected、transport-cc、估计离开START。本轮未再编git依赖。PowerShell供本机操作，非Windows证据。请再核对。</p>
+</details>
+
+<h3>第8题</h3>
+<p>本课明确不要做什么？和 MISSION / 结业声明的关系？</p>
+<details>
+<summary>显示第8题答案</summary>
+<p>不要当主线讲VP8实验、不要改上游、不要写生产SFU、不要宣称结业或MISSION已改。GCC曾写在MISSION范围外，本课因你点名音频带宽估计而扩展。证据卡与私有仓链接勿进公开页。请严格按本课正文检查点再核对。请按指标再核对。请按指标再核对。请自行再核对。</p>
+</details>
+
+<h3>6.3 间隔回忆与来源</h3>
+<p>明天默写：TWCC → 估计器 → 应用改码率；<code>webrtc_extensions</code>；NACK 耦合；PCMU CBR。来源：上表链接；draft-ietf-rmcat-gcc；draft-holmer-rmcat-transport-wide-cc-extensions-01；RFC 8888（对照）；README Bandwidth Estimation；VALIDATION。</p>
+<ul>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/gcc.rs#L1-L167">gcc.rs</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/twcc_feedback.rs#L1-L27">twcc_feedback.rs</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1471-L1478">挂估计器</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L7563-L7581">读取 API</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L630-L637">enable_gcc</a>。</li>
+<li><a href="0030-sip-audio-mini.html">第30课</a>、<a href="0029-cheatsheet.html">第29课</a>；<a href="../assets/0031-gcc-bandwidth/VALIDATION.md">VALIDATION</a>、<a href="../practice/0031-gcc-bandwidth/">参考实现</a>。</li>
+</ul>
+</main><nav class="next"><a href="0030-sip-audio-mini.html">上一课：0030 独立小程序：最小 SIP 音频媒体端</a><a href="../index.html">返回课程目录</a></nav><footer>仅 Linux 教学电脑已跑过标明来源的音频参考实现（Connected + transport-cc + 估计离开 START）。Windows、话机、浏览器、公网未测。不是结业。页眉钉 0.6.4/e13b5f2；正文钉 f1b59bf。</footer></body></html>
