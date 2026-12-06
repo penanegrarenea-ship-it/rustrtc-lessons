@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>第30课：独立小程序：最小 SIP 音频媒体端（双进程 + SDP 文件）</title><link rel="stylesheet" href="../assets/style.css"><link rel="stylesheet" href="../assets/packet-lessons.css"></head><body class="lesson-packets"><header class="course">rustrtc 学习 · 第30课 · 35–45分钟 · <a href="../index.html">课程目录</a></header><nav aria-label="本课目录"><a href="#section-1">1. 指标与边界</a> · <a href="#section-2">2. 骨架与 sip() 配方</a> · <a href="#section-3">3. SDP 文件交换与建连顺序</a> · <a href="#section-4">4. 编译运行与证据</a> · <a href="#section-5">5. 纸面练习</a> · <a href="#section-6">6. 自测</a></nav><main><h1>独立小程序：最小 SIP 音频媒体端</h1>
+<p>MISSION 里还留着「最后独立写一个能跑的小程序」。本课就是这项练习：你自己写一个<strong>最小 SIP 音频媒体端</strong>——双进程、只用音频、用 SDP <strong>文件</strong>交换 offer/answer，主路径固定 <code>RtcConfiguration::sip()</code>（<code>Connectivity::Sdp</code> × <code>Keying::None</code>）。这不是把<a href="0026-sip-audio-media.html">第26课</a>再讲一遍，也不是结业证书；第25–28课证据卡仍未验收，不在本课范围。</p>
+<p>全部 API / 行号钉在提交 <code>f1b59bf</code>（<code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code>）。站点页眉版本钉仍是 0.6.4 / e13b5f2。实验室对端是本机另一个进程，不是话机。Windows 命令供你操作，不是 Windows 成功记录。不声称浏览器 / 公网 / 真实 SIP 信令成功。</p>
+<p>本课约35–45分钟：读指标与骨架 12 分钟，自己写并对照命令 20 分钟，自测 8 分钟。可从<a href="0029-cheatsheet.html">第29课速查表</a>进来。参考实现在 <a href="../practice/0030-sip-audio-mini/">practice/0030-sip-audio-mini/</a>，标明为学习用参考，不要冒充成你已经写出。</p>
+
+<h2 id="section-1">1. 指标与边界</h2>
+<figure class="diagram">
+<pre>图1 · 本课在 MISSION 里补上的那一步
+已有：21–24 配方 · 25 同进程回环 · 26 sip()+Sdes 字符串 · 27 latching · 28 Hold · 29 速查
+本课：独立小程序（练习课，不是结业）
+  双进程 --role offer|answer
+  SDP 文件：offer.sdp ↔ answer.sdp
+  主路径 sip() = Sdp × None，只音频
+  通过：协商完成 + 至少一端 MediaSample::Audio + 脱敏本地 SDP 证据
+不要：REGISTER/INVITE · 话机 · 浏览器 · 公网 · 视频 · 改上游</pre>
+<figcaption>对照说明本课是练习，不重写前几课正文，也不发结业声明。</figcaption>
+</figure>
+<p>成功标准（两端都要在 Linux 教学电脑上能观察到）：</p>
+<ul>
+<li>协商完成（双方能进入 Connected）</li>
+<li>至少一端打出首个音频 RTP 或 <code>MediaSample::Audio</code>（参考实现两端都收到）</li>
+<li>日志里有脱敏后的本地 SDP 行：<code>m=</code> / <code>c=</code>、方向、无 <code>ice-ufrag</code>、无 <code>crypto</code>/指纹</li>
+</ul>
+<p>只等到 Connected，或只核对 SDP 字段，都不算跑通。可选加分：同一骨架切换 <code>Keying::Sdes</code>；若做，公开材料里 <code>a=crypto</code> 必须写可见的 <code>inline:&lt;redacted&gt;</code>。加分不是及格条件。</p>
+
+<h2 id="section-2">2. 骨架与 sip() 配方</h2>
+<p>主读源码是你实际会调用的构造函数和收发 API。行号都在固定提交上复核过。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>你要调用的</th><th>固定提交上的位置</th><th>本课怎么用</th></tr></thead>
+<tbody>
+<tr><td><code>RtcConfiguration::sip()</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L981-L989">config.rs 981–989行</a></td><td>起步：<code>Connectivity::Sdp</code> × <code>Keying::None</code>。主路径不要改这两个字段。</td></tr>
+<tr><td><code>bind_ips</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L669">config.rs 669行</a></td><td>加 <code>127.0.0.1</code>，同机双进程走环回。</td></tr>
+<tr><td><code>AudioCapability::pcmu()</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L244-L253">244–253行</a></td><td>限定 PCMU，与发送参数一致。</td></tr>
+<tr><td><code>add_transceiver</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1331-L1337">1331–1337行</a></td><td>两端 <code>Audio</code> + <code>SendRecv</code>。</td></tr>
+<tr><td><code>create_offer</code> / <code>create_answer</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1524">1524行</a> / <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1567">1567行</a></td><td>先 gather，再 <code>wait_for_gathering_complete</code>，再取最终 SDP。</td></tr>
+<tr><td><code>SessionDescription::parse</code> / <code>to_sdp_string</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/sdp.rs#L117">117行</a> / <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/sdp.rs#L248">248行</a></td><td>文件进出都是字符串。</td></tr>
+<tr><td><code>wait_for_connected</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L3909">3909行</a></td><td>中间状态，不是通过标准。</td></tr>
+<tr><td><code>sample_track</code> / <code>RtpSender::builder</code></td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/track.rs#L118">track.rs 118行</a> / <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L7480">7480行</a></td><td>显式非 0 SSRC + PCMU 参数。</td></tr>
+<tr><td>m= 协议分支</td><td><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L5754-L5758">5754–5758行</a></td><td><code>Keying::None</code> → <code>RTP/AVP</code>。</td></tr>
+</tbody></table></div>
+<p>脚手架（先自己填，再对照参考）：</p>
+<pre><code class="language-rust">fn sip_audio_config() -&gt; RtcConfiguration {
+    let mut config = RtcConfiguration::sip();
+    // TODO: bind_ips = [127.0.0.1]；限 PCMU；不要改 connectivity/keying
+    config
+}
+
+// 单 binary：--role offer|answer --dir &lt;exchange&gt;
+#[tokio::main]
+async fn main() {
+    // TODO: 解析参数；offer 写 offer.sdp；answer 写 answer.sdp
+    // TODO: Connected 后装发送器；等到 MediaSample::Audio；打印脱敏 SDP
+    todo!()
+}
+</code></pre>
+
+<h2 id="section-3">3. SDP 文件交换与建连顺序</h2>
+<figure class="diagram">
+<pre>图2 · 文件交换顺序（适合 PowerShell 两个窗口）
+进程 A (--role answer)              进程 B (--role offer)
+  等待 offer.sdp                      create_offer → 写 offer.sdp
+  set_remote(offer)                   等待 answer.sdp
+  create_answer → 写 answer.sdp       set_remote(answer)
+  wait_for_connected                  wait_for_connected
+  装发送器并泵音频 ←———— RTP ————→ 装发送器并泵音频
+  track.recv() → MediaSample::Audio   track.recv() → MediaSample::Audio
+rustrtc 只看见 SDP 字符串；SIP REGISTER/INVITE 不在本课</pre>
+<figcaption>这是教学路径示意，不是抓包图，也不是一次电话。</figcaption>
+</figure>
+<p>协商遵循 <a href="https://www.rfc-editor.org/rfc/rfc3264.html#section-3">RFC 3264 §3</a>。本轮参考程序脱敏后的本地 offer 关键字段如下（教学占位，不是实验室真实端口）：</p>
+<pre><code>m=audio &lt;port&gt; RTP/AVP 0
+c=IN IP4 &lt;addr&gt;
+a=sendrecv
+a=rtpmap:0 PCMU/8000
+</code></pre>
+<p>核对：协议 <code>RTP/AVP</code>；无 <code>a=ice-ufrag</code> / <code>a=ice-pwd</code> / <code>a=ice-lite</code> / <code>a=candidate</code>；无 <code>a=crypto</code> / <code>a=fingerprint</code>。完整摘录见 <a href="../assets/0030-sip-audio-mini/sdp-excerpts.md">脱敏 SDP 摘录</a>。</p>
+<p>实现提示：一端先收到首包后若立刻停泵，对端可能饿死。参考实现在收到后继续泵送约 2 秒，这是教学细节，不是库强制 API。</p>
+
+<h2 id="section-4">4. 编译运行命令与证据</h2>
+<p>Linux 教学电脑（本轮实际跑通）：</p>
+<pre><code class="language-bash">cargo +1.100.0 build
+# 终端 A
+cargo +1.100.0 run -- --role answer --dir /tmp/rustrtc-0030-exchange
+# 终端 B
+cargo +1.100.0 run -- --role offer --dir /tmp/rustrtc-0030-exchange
+</code></pre>
+<p>2026-12-06 Asia/Tokyo（JST）：<code>cargo +1.100.0 build</code> 14:39:00.514–14:39:34.811 退出码 0（约 34.12 秒，path 依赖固定提交工作树）。14:40:40.220–14:40:43.093 两端二进制运行均退出 0，墙钟约 2.871 秒；两端均见 <code>peer=Connected</code> 与 <code>MediaSample::Audio bytes=160 clock_rate=8000</code>，以及 <code>PASS: … MediaSample::Audio</code>。保留上游三条 <code>fetch_update</code> 弃用警告。详情见 <a href="../assets/0030-sip-audio-mini/VALIDATION.md">VALIDATION</a>。</p>
+<p>Windows PowerShell（供你操作，<strong>不是</strong> Windows 成功记录）见 practice README。分享前脱敏地址、端口、SSRC；勿写私有仓或 Notion 链接。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>检查点</th><th>要看什么</th></tr></thead>
+<tbody>
+<tr><td>配方</td><td>日志写明从 <code>sip()</code> 起步；SDP 为 <code>RTP/AVP</code> 且无 ICE/crypto</td></tr>
+<tr><td>文件交换</td><td>交换目录出现 <code>offer.sdp</code> / <code>answer.sdp</code></td></tr>
+<tr><td>媒体</td><td>至少一端 <code>MediaSample::Audio</code>；参考实现两端都有</td></tr>
+<tr><td>退出码</td><td>两端均为 0</td></tr>
+<tr><td>秘密材料</td><td>公开日志无真实地址/端口/SSRC/完整未脱敏 SDP</td></tr>
+<tr><td>结论边界</td><td>未写成话机、浏览器、公网、结业或已掌握</td></tr>
+</tbody></table></div>
+
+<h2 id="section-5">5. 纸面练习</h2>
+<h3>5.1 画一张交换时序</h3>
+<p>不看代码，画出 offer/answer 两个进程与两个 SDP 文件的箭头：谁先写、谁先读、何时 Connected、何时泵音频。</p>
+<h3>5.2 填一张证据卡</h3>
+<p>列出：配方（sip / Sdp×None）、命令（含 <code>+1.100.0</code> 与两个 <code>--role</code>）、日期时区、两端退出码、是否看到脱敏 <code>m=</code>/<code>c=</code>、是否看到 <code>MediaSample::Audio</code>。空着的格子不要用「应该可以」填满。</p>
+<h3>5.3 对照边界</h3>
+<p>用一句话区分第25 / 第26 / 本课：同进程纯 RTP、同进程 Sdes 字符串、双进程文件交换。不要把 DataChannel 写进本课主路径。</p>
+
+<h2 id="section-6">6. 交一张证据卡，独立自测</h2>
+<h3>6.1 证据卡</h3>
+<p>跑通后（或对照参考实现日志）交一张卡：日期（Asia/Tokyo）、命令、两端退出码、脱敏 SDP 关键行、首个音频样本字段。你的退出码若与参考相同，只说明同一提交上这条路径仍可跑，不是已经掌握。</p>
+<h3>6.2 八道自测</h3>
+<p>先遮住答案。每题都可单独判断。八道答案篇幅相同（各 130 个可见字符）。</p>
+<h3>第1题</h3>
+<p>本课要独立写什么？和结业证书有什么关系？怎样才算通过？</p>
+<details>
+<summary>显示第1题答案</summary>
+<p>本课是独立练习：双进程用SDP文件交换，从sip()做最小SIP音频媒体端。主路径Sdp×None、只音频。不是0026重讲，不是话机或SIP UA，不是结业；须协商完成且至少一端收到MediaSample::Audio，才算通过。先自己写再对照。请自行核对。</p>
+</details>
+
+<h3>第2题</h3>
+<p>主路径从哪套配置起步？还要加哪些字段？可选 Sdes 算不算及格？</p>
+<details>
+<summary>显示第2题答案</summary>
+<p>从sip()起步，选路Connectivity::Sdp，密钥Keying::None，m=为RTP/AVP。另加bind_ips=127.0.0.1、限PCMU、显式非0 SSRC。不要改成webrtc()；可选Sdes只是加分，不是及格条件。请自行再核对。</p>
+</details>
+
+<h3>第3题</h3>
+<p>双进程 SDP 文件交换的建连顺序是什么？rustrtc 看不看得见 SIP 方法？</p>
+<details>
+<summary>显示第3题答案</summary>
+<p>建连顺序：两端各自建PC并加音频；offer写offer.sdp；answer读入后答写answer.sdp；offer再读answer；双方Connected后装发送器泵音频。文件交接适合PowerShell；rustrtc只见SDP字符串，不见SIP方法。</p>
+</details>
+
+<h3>第4题</h3>
+<p>本课怎样才算跑通？只 Connected 或只核对 SDP 可以吗？</p>
+<details>
+<summary>显示第4题答案</summary>
+<p>通过标准：两端协商完成；至少一端打出首个音频RTP或MediaSample::Audio；日志有脱敏本地SDP（m=/c=、方向、无ice-ufrag、无crypto/指纹）。只Connected或只看SDP字段，都不算跑通。先自测再对照参考。请按指标再核对。</p>
+</details>
+
+<h3>第5题</h3>
+<p>和第25、第26课比，本课的增量是什么？主路径还是不是 sip()？</p>
+<details>
+<summary>显示第5题答案</summary>
+<p>第25课是同进程sip()纯RTP回环；第26课是同进程sip()+Sdes字符串边界。本课增量是双进程加SDP文件交换，仍保持sip()主路径。不要写成浏览器DataChannel，也不要抄成生产UA或真实话机。先自己写再对照。请严格按本课正文检查点再核对。</p>
+</details>
+
+<h3>第6题</h3>
+<p>分享日志要脱敏什么？若尝试 Sdes，a=crypto 应怎么写？</p>
+<details>
+<summary>显示第6题答案</summary>
+<p>公开日志须脱敏地址、端口与SSRC；主路径无a=crypto。若可选切换Keying::Sdes，公开材料写inline:&lt;redacted&gt;，勿贴明文密钥。Windows命令只供操作，不是成功记录；勿写私有仓或Notion链接。勿越本课范围。请按指标再核对。</p>
+</details>
+
+<h3>第7题</h3>
+<p>Linux 教学电脑怎么编译运行？Windows PowerShell 算不算成功记录？</p>
+<details>
+<summary>显示第7题答案</summary>
+<p>Linux教学电脑用cargo +1.100.0 build与run，两个终端分别--role offer与--role answer并共用--dir。记录日期、退出码与墙钟。PowerShell步骤供本机操作，绝不是Windows成功证据。先自测再对照参考。</p>
+</details>
+
+<h3>第8题</h3>
+<p>本课明确不要做什么？未验证配方和证据卡分别提醒什么？</p>
+<details>
+<summary>显示第8题答案</summary>
+<p>不要REGISTER/INVITE、真实话机、浏览器、公网NAT、视频或改上游。Ice×None、Ice×Sdes等未验证格子勿写成已实验配方。本课是练习课不是结业；MISSION证据卡未验收，也不等于已经掌握。先自己写再对照。请严格按本课正文与检查点再核对。</p>
+</details>
+
+<h3>6.3 间隔回忆与来源</h3>
+<p>明天先不看代码，默写：主路径 <code>sip()</code>=Sdp×None；文件交换顺序；通过标准（协商 + 音频样本 + 脱敏 SDP）。隔一天再默写与第25/26课的差别。可以把证据卡发来继续追问；不因课文写完就记掌握。</p>
+<ul>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L981-L989">sip() 981–989行</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L5754-L5758">m= 协议</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/sdp.rs#L117">parse</a> / <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/sdp.rs#L248">to_sdp_string</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1524">create_offer</a> / <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1567">create_answer</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L3909">wait_for_connected</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/media/track.rs#L118">sample_track</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L7480">RtpSender::builder</a>。</li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc3264.html#section-3">RFC 3264 §3</a> offer/answer；<a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-3">RFC 3550 §3</a> SSRC。</li>
+<li><a href="0025-audio-loopback.html">第25课</a>、<a href="0026-sip-audio-media.html">第26课</a>、<a href="0029-cheatsheet.html">第29课</a>；<a href="../assets/0030-sip-audio-mini/VALIDATION.md">VALIDATION</a>、<a href="../assets/0030-sip-audio-mini/sdp-excerpts.md">脱敏 SDP</a>、<a href="../practice/0030-sip-audio-mini/">参考实现</a>。</li>
+</ul>
+</main><nav class="next"><a href="0029-cheatsheet.html">上一课：0029 Connectivity × Keying 速查表</a><a href="../index.html">返回课程目录</a></nav><footer>仅 Linux 教学电脑已跑过标明来源的参考实现（本轮两端退出 0，协商 + MediaSample::Audio）。Windows、真实话机、浏览器、公网未测。本课是练习课，不是结业。版本及证据边界见正文。</footer></body></html>
