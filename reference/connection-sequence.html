@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>连接顺序 · rustrtc</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body>
+<header class="course">rustrtc 学习 · 参考 · 0.6.4 / e13b5f2 · 行号钉 f1b59bf · <a href="../index.html">目录</a> · <a href="../lessons/0029-cheatsheet.html">第29课</a></header>
+<h1>连接顺序（栈内 vs 信令栈外）</h1>
+<figure class="diagram"><pre>1 配置 sip()/webrtc() 或改 Connectivity/Keying
+2 PeerConnection::new，加 track / transceiver
+3 create_offer → set_local_description
+4 【栈外】把 SDP 字符串交给对端（本系列常用进程内交接；不是 SIP 课）
+5 对端 create_answer；【栈外】把 answer 搬回来
+6 set_remote_description / set_local_description → Stable
+7 若 Connectivity::Ice：采集、检查、提名（见 ice-flow）
+   若 IceLite：应答检查并跟随提名
+   若 Sdp：按 c=/m=（可加 enable_latching，见第27课）
+8 若 Keying::Dtls：DTLS 握手，导出 SRTP（fingerprint/setup）
+   若 Sdes：用 a=crypto 材料（公开须 redacted）
+   若 None：明文 RTP
+9 首包 RTP/SRTP；之后可 Hold/Resume（第28课指针）</pre></figure>
+<p>库内 API 不负责 SIP 事务。ICE 细节：<a href="ice-flow.html">ICE 流程</a> · <a href="ice-cheatsheet.html">ICE 速查</a>。</p>
+<p><a href="../lessons/0029-cheatsheet.html">第29课</a> · <a href="../lessons/0027-rtp-latching.html">第27课 latching</a> · <a href="../lessons/0028-hold-resume.html">第28课 Hold</a></p>
+<footer>材料对应 rustrtc 0.6.4 / 提交 e13b5f2；本页行号钉 f1b59bf</footer>
+</body></html>
