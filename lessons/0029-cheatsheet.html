@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>第29课：Connectivity × Keying 速查表（配方、类型、连接顺序与编译命令）</title><link rel="stylesheet" href="../assets/style.css"><link rel="stylesheet" href="../assets/packet-lessons.css"></head><body class="lesson-packets"><header class="course">rustrtc 学习 · 第29课 · 25–35分钟 · <a href="../index.html">课程目录</a></header><nav aria-label="本课目录"><a href="#section-1">1. Connectivity × Keying 矩阵</a> · <a href="#section-2">2. 核心类型关系</a> · <a href="#section-3">3. 连接顺序</a> · <a href="#section-4">4. 编译与运行命令</a> · <a href="#section-5">5. 纸面练习与边界</a> · <a href="#section-6">6. 自测</a></nav><main><h1>Connectivity × Keying 速查表</h1>
+<p>第13课教过如何从 SDP <strong>判断</strong>选路与密钥；第21–28课把若干配方落到 <code>RtcConfiguration</code> 与实验证据。本课的增量不是重讲第13课，也不是重跑那八课实验室，而是做一张<strong>可长期查阅</strong>的速查表：矩阵、类型图、连接顺序、编译命令集中在一页。本课<strong>不是结业</strong>——MISSION 仍留「独立写一个能跑的小程序」，第25–28课证据卡也尚未验收。</p>
+<p>全部 API / 行号钉在提交 <code>f1b59bf</code>（<code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code>）。站点页眉版本钉仍是 0.6.4 / e13b5f2。正文不发明枚举值。耐久查阅页：<a href="../reference/connectivity-keying.html">配方矩阵</a> · <a href="../reference/types.html">类型关系</a> · <a href="../reference/connection-sequence.html">连接顺序</a> · <a href="../reference/compile-run.html">编译运行</a>；ICE 细节仍看 <a href="../reference/ice-cheatsheet.html">ICE 速查</a>与<a href="../reference/ice-flow.html">ICE 流程</a>。</p>
+<p>本课约25–35分钟：读矩阵与类型 12 分钟，对照命令与纸面练习 10 分钟，自测 8 分钟。可从<a href="0028-hold-resume.html">第28课</a>进来。不新开实践 crate，不声称 Windows / 话机 / 浏览器 / 公网成功。</p>
+<p><a href="0028-hold-resume.html">上一课：0028 Hold / Resume</a> · <a href="../index.html">目录</a> · <a href="../reference/connectivity-keying.html">配方矩阵</a> · <a href="0013-sdp-connectivity-keying.html">第13课</a></p>
+
+<h2 id="section-1">1. Connectivity × Keying 矩阵</h2>
+<p>两个正交轴（文档写明任意交叉均可；数据通道需要 <code>Dtls</code>）：</p>
+<ul>
+<li><code>Connectivity</code>（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L149-L158">config.rs 149–158行</a>）：<code>Sdp</code> / <code>IceLite</code> / <code>Ice</code></li>
+<li><code>Keying</code>（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L171-L178">171–178行</a>）：<code>None</code> / <code>Sdes</code> / <code>Dtls</code></li>
+</ul>
+<p>入口预设（无 <code>Default</code>；从二者之一起步）：</p>
+<table>
+<thead><tr><th>入口</th><th>Connectivity</th><th>Keying</th><th>其它默认（摘要）</th></tr></thead>
+<tbody>
+<tr><td><code>RtcConfiguration::sip()</code> <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L981-L989">981–989</a></td><td><code>Sdp</code></td><td><code>None</code></td><td>扩展关；<code>RtcpMuxPolicy::Negotiate</code>；<code>BundlePolicy::Balanced</code></td></tr>
+<tr><td><code>RtcConfiguration::webrtc()</code> <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L967-L975">967–975</a></td><td><code>Ice</code></td><td><code>Dtls</code></td><td>扩展开；<code>Require</code>；<code>MaxBundle</code></td></tr>
+</tbody>
+</table>
+<p><code>RtcConfigurationBuilder::sip()</code> / <code>webrtc()</code> 只是包一层同一预设（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L1121-L1132">1121–1132行</a>）。</p>
+<p>m= 协议由 Keying 决定（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L5754-L5758">peer_connection.rs 5754–5758</a>；Dtls 保留 <code>MediaSection</code> 默认 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/sdp.rs#L844">sdp.rs 844</a>）：</p>
+<table>
+<thead><tr><th>Keying</th><th>m= 协议</th><th>密钥侧 SDP</th></tr></thead>
+<tbody>
+<tr><td><code>None</code></td><td><code>RTP/AVP</code></td><td>无 <code>a=crypto</code>，无 fingerprint</td></tr>
+<tr><td><code>Sdes</code></td><td><code>RTP/SAVP</code></td><td><code>a=crypto</code>（公开材料写 <code>inline:&lt;redacted&gt;</code>）</td></tr>
+<tr><td><code>Dtls</code></td><td><code>UDP/TLS/RTP/SAVPF</code></td><td><code>a=fingerprint</code> + <code>a=setup</code>（offer 常为 <code>actpass</code>）</td></tr>
+</tbody>
+</table>
+<p>选路侧属性（Connectivity）：</p>
+<table>
+<thead><tr><th>Connectivity</th><th>典型 SDP</th></tr></thead>
+<tbody>
+<tr><td><code>Sdp</code></td><td>用 <code>c=</code>/<code>m=</code> 地址；通常无 <code>ice-ufrag</code>/<code>ice-pwd</code>/<code>ice-lite</code></td></tr>
+<tr><td><code>IceLite</code></td><td>会话级 <code>a=ice-lite</code>；媒体级 <code>ice-ufrag</code>/<code>ice-pwd</code>/<code>candidate</code>（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L5881-L5913">5881–5913</a>）</td></tr>
+<tr><td><code>Ice</code></td><td>完整采集与检查；媒体级 <code>ice-ufrag</code>/<code>ice-pwd</code> 等（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L5817-L5824">5817–5824行</a>）</td></tr>
+</tbody>
+</table>
+<figure class="diagram"><pre>Connectivity × Keying（文档允许任意交叉；数据通道要 Dtls）
+              None            Sdes              Dtls
+Sdp      21,25–28*      22,26            24（表外允许）
+IceLite  （未作主路径）  23               （对照测过，非主路径）
+Ice      （未作主路径）  （未作主路径）    20 / webrtc()
+*25–28 主路径多在 Sdp×None；27 另开 enable_latching；28 是方向重协商
+README 表内四行：webrtc()；sip()；sip()+Sdes；sip()+IceLite+Sdes</pre></figure>
+<p>明确<strong>未作为本系列实验主路径</strong>的格子：<code>Ice×None</code>、<code>Ice×Sdes</code>、<code>IceLite×None</code>、<code>IceLite×Dtls</code>（第24课仅作选路对照跑过官方测试，不是 sip() 主路径）。不要把它们写成「已验证配方」。</p>
+
+<h2 id="section-2">2. 核心类型关系</h2>
+<figure class="diagram"><pre>RtcConfiguration (config.rs:602)
+  ├─ Connectivity (149)  Sdp | IceLite | Ice
+  └─ Keying        (171)  None | Sdes | Dtls
+         │
+PeerConnection (peer_connection.rs:699)
+  ├─ IceTransport          transports/ice/mod.rs:290
+  ├─ Option&lt;DtlsTransport&gt; transports/dtls/mod.rs:264   ← Keying::Dtls
+  ├─ Option&lt;RtpTransport&gt;  transports/rtp.rs:532
+  │     └─ SrtpSession     srtp.rs:145                  ← Sdes/Dtls 保护
+  └─ RtpTransceiver        peer_connection.rs:6985
+        ├─ RtpSender  :7358  → MediaStreamTrack (media/track.rs:33)
+        └─ RtpReceiver:8073  → SampleStreamTrack (:70)</pre></figure>
+<p>虚线/Option：按 Keying 与是否有应用 m-line 再创建。完整表见<a href="../reference/types.html">类型关系页</a>（行号已按 <code>f1b59bf</code> 核对；站点页眉仍钉 e13b5f2）。</p>
+
+<h2 id="section-3">3. 连接顺序（栈内 vs 信令栈外）</h2>
+<figure class="diagram"><pre>栈内（rustrtc）                         栈外（你的信令，本系列多用字符串交接）
+1. 选 sip()/webrtc() 或改字段
+2. PeerConnection::new + add_track/...
+3. create_offer / set_local
+4. -------------------- SDP 字符串 --------------------→ 对端
+5. ←------------------- SDP 字符串 --------------------  create_answer
+6. set_remote / set_local 回到 Stable
+7. 若 Ice：采集、连通性检查、提名（见 ICE 速查）
+8. 若 Dtls：握手，导出 SRTP 材料（fingerprint/setup）
+9. 首包 RTP 或 SRTP
+指针：27=直连 latching 纠偏回程；28=建立后 Hold/Resume 改方向
+本课不重跑 27/28，也不教 SIP 方法/头字段</pre></figure>
+<p>信令（SIP INVITE、WebSocket、你自己的通道）把 SDP 搬出库栈；库内只认 <code>set_local_description</code> / <code>set_remote_description</code>。细节页：<a href="../reference/connection-sequence.html">连接顺序</a>。</p>
+
+<h2 id="section-4">4. 编译与运行命令</h2>
+<p>下列命令<strong>复用</strong>既有课已验证写法。本课<strong>没有</strong>在教学电脑上新跑 21–28 实验室，也<strong>没有</strong> Windows 成功记录。</p>
+<h3>4.1 Windows 11 PowerShell（供你操作，不是成功记录）</h3>
+<pre><code class="language-powershell">$ErrorActionPreference = "Stop"
+# 例：打开已有练习目录后
+cargo +1.100.0 build
+if ($LASTEXITCODE -ne 0) { throw "build failed" }
+cargo +1.100.0 run
+if ($LASTEXITCODE -ne 0) { throw "run failed" }
+</code></pre>
+<p>依赖 git 固定提交时，Cargo.toml 使用 <code>rev = "f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa"</code>（与第21–28课一致）。不要覆盖已有目录。</p>
+<h3>4.2 Linux 教学电脑（仅当某课 VALIDATION 已记录时引用）</h3>
+<pre><code class="language-bash">cargo +1.100.0 build
+cargo +1.100.0 run
+# 官方测试例（第22–24课用过，须加过滤/exact，见各课）：
+# cargo +1.100.0 test --test connectivity_keying sdp_sdes -- --exact
+</code></pre>
+<p>引用时必须带 <strong>Asia/Tokyo 日期</strong>与退出码。例：第27课 latching 参考实现 2026-12-02 JST 退出 0；第28课 Hold/Resume 2026-12-06 JST 退出 0。完整命令页：<a href="../reference/compile-run.html">编译运行</a>。</p>
+
+<h2 id="section-5">5. 纸面练习与边界</h2>
+
+<h3>5.1 填一张 Connectivity × Keying 卡</h3>
+<p>纸面画出 3×3 格子。横轴 <code>Sdp</code> / <code>IceLite</code> / <code>Ice</code>，纵轴 <code>None</code> / <code>Sdes</code> / <code>Dtls</code>。在格子里写出：m= 协议、关键选路属性、关键密钥属性，以及本系列哪一课用过（没有就写「未作实验主路径」）。</p>
+<h3>5.2 识别脱敏 SDP 摘录</h3>
+<pre><code class="language-text">m=audio &lt;port&gt; RTP/SAVP 0
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:&lt;redacted&gt;
+a=ice-lite
+a=ice-ufrag:&lt;redacted&gt;
+a=ice-pwd:&lt;redacted&gt;
+</code></pre>
+<p>先判断选路轴与密钥轴，再写出最接近的 README 配方或课号。不要把 <code>inline:&lt;redacted&gt;</code> 还原成真密钥。</p>
+<h3>5.3 选对命令标签</h3>
+<p>下列哪句可以写进公开证据？(A) 「我在 Windows 上跑通了」——只贴了 PowerShell 步骤；(B) 「Linux 教学电脑 2026-12-02 cargo +1.100.0 run 退出 0」——有日期与退出码；(C) 「公网 NAT4 已验证」——本系列未测。正确答案应是 (B)。</p>
+
+<figure class="diagram"><pre>什么算本课「读完」，什么不算
+算：能默写 sip()/webrtc() 默认；能指认属性属于哪一轴
+算：能说出栈内顺序与信令在栈外；能标出 27/28 只是指针
+算：填完 3×3 卡并标「未作主路径」的格子；命令标签分清 Windows/Linux
+不算：把本课当结业；用速查表替代 25–28 证据卡
+不算：声称 Windows/话机/浏览器/公网成功；重跑或「掌握」27/28
+不算：公开页出现真密钥、ICE 口令、真实地址端口、私有仓或 Notion 链接</pre></figure>
+
+<h2 id="section-6">6. 自测</h2>
+<p>先遮住答案。每题独立判断。八道答案篇幅相同（各 130 字）。</p>
+<h3>第1题</h3>
+<p>sip() 与 webrtc() 的默认 Connectivity × Keying 各是什么？本课是不是结业？</p>
+<details>
+<summary>显示第1题答案</summary>
+<p>sip()默认Sdp×None，协议RTP/AVP；webrtc()默认Ice×Dtls，协议UDP/TLS/RTP/SAVPF。矩阵横轴Connectivity、纵轴Keying。README四行之外仍允许交叉。本课是速查，不是重讲第13课，也不是结业宣言。</p>
+</details>
+
+<h3>第2题</h3>
+<p>哪些 SDP 属性属于选路轴，哪些属于密钥轴？公开材料里 a=crypto 应怎么写？</p>
+<details>
+<summary>显示第2题答案</summary>
+<p>选路轴看ice-ufrag、ice-pwd、ice-lite与candidate；密钥轴看m=协议与a=crypto或fingerprint/setup。勿把指纹当ICE角色。公开a=crypto须写成inline:&lt;redacted&gt;，切勿留下可用的真密钥。</p>
+</details>
+
+<h3>第3题</h3>
+<p>从配置到首包，栈内顺序是什么？信令在哪里？第27/28课在本课扮演什么角色？</p>
+<details>
+<summary>显示第3题答案</summary>
+<p>栈内顺序：配置→PeerConnection→offer/answer应用→若Ice则采集与连通性检查→若Dtls则握手导出→首包RTP或SRTP。SDP字符串搬运在信令栈外。第27与第28课只作指针，本课绝不重跑那两课实验。答案等长防泄题。独立小程序尚未写。</p>
+</details>
+
+<h3>第4题</h3>
+<p>第27课与第28课分别只作为什么指针？它们能否替代证据卡？</p>
+<details>
+<summary>显示第4题答案</summary>
+<p>第27课指针：直连上打开enable_latching纠偏回程地址。第28课指针：已建立sip()会话后第二、三次改方向并证RTP启停。二者都不是本课实验，也不能替代各自证据卡，更不可写成已经掌握。不替代第27/28课证据。独立小程序尚未写。本课不做结业证明。</p>
+</details>
+
+<h3>第5题</h3>
+<p>为什么说本课不是结业？MISSION 与第25–28课证据卡还缺什么？</p>
+<details>
+<summary>显示第5题答案</summary>
+<p>本课是查阅表，不是结业。MISSION仍留「独立写一个能跑的小程序」；第25–28课证据卡尚未验收。交完证据并核对前不要记学习记录，也不要把速查表当成已经毕业。MISSION小程序未做。第25–28证据卡待核。本课不做结业证明。答案等长防泄题。以源码行号为准。</p>
+</details>
+
+<h3>第6题</h3>
+<p>第21–28课分别对应哪些已做主路径？哪些组合不能写成已验证配方？</p>
+<details>
+<summary>显示第6题答案</summary>
+<p>课内主路径：21 Sdp×None；22 Sdp×Sdes；23 IceLite×Sdes；24 Sdp×Dtls；25–28大多在Sdp×None。Ice×None、Ice×Sdes、IceLite×None未作为本系列实验主路径，勿写成已在实验室验证过的配方组合。</p>
+</details>
+
+<h3>第7题</h3>
+<p>Windows PowerShell 命令算不算成功记录？Linux 教学电脑命令要标明什么？</p>
+<details>
+<summary>显示第7题答案</summary>
+<p>Windows PowerShell步骤只供你本地操作，绝不是Windows成功记录。Linux教学电脑上的cargo +1.100.0 build/run必须单独标明日期与退出码。本课并未新跑实验室，也不声称话机、浏览器或公网成功。话机与公网均未测。两轴不要混写。</p>
+</details>
+
+<h3>第8题</h3>
+<p>公开材料必须脱敏什么？inline:&lt;redacted&gt; 用在哪里？</p>
+<details>
+<summary>显示第8题答案</summary>
+<p>公开材料禁止ICE口令、DTLS私钥、真实地址端口与SSRC，以及未脱敏完整SDP。a=crypto密钥一律写成inline:&lt;redacted&gt;。勿把Notion或私有仓链接写进公开页；分享前务必再核对脱敏清单全文。两轴不要混写。分享前再脱敏。仅作查阅对照。</p>
+</details>
+
+<h3>6.3 间隔回忆与来源</h3>
+<p>明天不看表格，默写：<code>sip()</code>=Sdp×None，<code>webrtc()</code>=Ice×Dtls；None/Sdes/Dtls 的 m= 协议；IceLite 才有 <code>a=ice-lite</code>。隔一天再默写连接顺序与「本课不是结业」。把填好的矩阵卡发来可以继续追问；不因课文写完就记掌握。</p>
+<ul>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L149-L178">Connectivity / Keying 枚举</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L967-L989">webrtc()/sip()</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/README.md">README Configuration</a></li>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L5754-L5758">m= 协议分支</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L5881-L5913">IceLite 属性</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L6274-L6292">fingerprint/setup</a></li>
+<li><a href="0013-sdp-connectivity-keying.html">第13课</a>、<a href="0021-sip-config.html">21</a>–<a href="0028-hold-resume.html">28</a>；参考页四张</li>
+</ul>
+</main><nav class="next"><a href="0028-hold-resume.html">上一课：0028 SIP 媒体重协商（Hold / Resume）</a><a href="../index.html">返回课程目录</a></nav><footer>本课为速查表，未新跑实验室。行号钉 f1b59bf；站点页眉 0.6.4/e13b5f2。Windows、话机、浏览器、公网未测。不是结业。</footer></body></html>

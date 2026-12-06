@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connectivity × Keying 配方矩阵 · rustrtc</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body>
+<header class="course">rustrtc 学习 · 参考 · 0.6.4 / e13b5f2 · 行号钉 f1b59bf · <a href="../index.html">目录</a> · <a href="../lessons/0029-cheatsheet.html">第29课</a></header>
+<h1>Connectivity × Keying 配方矩阵</h1>
+<p class="lede">耐久查阅页。API 行号按 <code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code> 核对。不是结业证明。</p>
+<table>
+<thead><tr><th></th><th>None</th><th>Sdes</th><th>Dtls</th></tr></thead>
+<tbody>
+<tr><th>Sdp</th><td>sip() 默认<br>课 21,25–28*<br>RTP/AVP</td><td>sip()+Sdes<br>课 22,26<br>RTP/SAVP + crypto</td><td>sip()+Dtls<br>课 24（表外允许）<br>UDP/TLS/RTP/SAVPF</td></tr>
+<tr><th>IceLite</th><td>未作主路径</td><td>sip()+IceLite+Sdes<br>课 23<br>ice-lite + crypto</td><td>官方对照测过<br>非本系列 sip() 主路径</td></tr>
+<tr><th>Ice</th><td>未作主路径</td><td>未作主路径</td><td>webrtc() 默认<br>课 20<br>完整 ICE + DTLS</td></tr>
+</tbody>
+</table>
+<p>*25–28 主路径多在 Sdp×None；27 打开 <code>enable_latching</code>（默认 false，config.rs:1042）；28 为方向重协商。</p>
+<p>入口：<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L967-L989">webrtc()/sip()</a>。协议分支：<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L5754-L5758">5754–5758</a>。</p>
+<p><a href="../lessons/0029-cheatsheet.html">第29课</a> · <a href="../lessons/0013-sdp-connectivity-keying.html">第13课</a> · <a href="../lessons/0021-sip-config.html">21</a>–<a href="../lessons/0028-hold-resume.html">28</a></p>
+<footer>材料对应 rustrtc 0.6.4 / 提交 e13b5f2；本页行号钉 f1b59bf</footer>
+</body></html>

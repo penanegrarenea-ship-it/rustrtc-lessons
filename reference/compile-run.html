@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>编译与运行命令 · rustrtc</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body>
+<header class="course">rustrtc 学习 · 参考 · 0.6.4 / e13b5f2 · 行号钉 f1b59bf · <a href="../index.html">目录</a> · <a href="../lessons/0029-cheatsheet.html">第29课</a></header>
+<h1>编译与运行命令</h1>
+<p>复用第21–28课已写明的命令形态。引用 Linux 结果时必须带来源课的 Asia/Tokyo 日期与退出码。</p>
+<h2>Windows 11 PowerShell（供操作，不是成功记录）</h2>
+<pre><code class="language-powershell">$ErrorActionPreference = "Stop"
+cargo +1.100.0 build
+if ($LASTEXITCODE -ne 0) { throw "build failed" }
+cargo +1.100.0 run
+if ($LASTEXITCODE -ne 0) { throw "run failed" }
+</code></pre>
+<p>git 依赖固定 <code>rev = "f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa"</code>。</p>
+<h2>Linux 教学电脑（仅引用已有 VALIDATION）</h2>
+<pre><code class="language-bash">cargo +1.100.0 build
+cargo +1.100.0 run
+</code></pre>
+<ul>
+<li>第27课 latching：2026-12-02 JST，run 退出 0（见该课 VALIDATION）</li>
+<li>第28课 Hold/Resume：2026-12-06 JST，run 退出 0（见该课 VALIDATION）</li>
+<li>第22–24课：官方测试过滤/exact，见各课；stdout 不打印密钥</li>
+</ul>
+<p>第29课本身<strong>未</strong>新跑实验室。</p>
+<p><a href="../lessons/0029-cheatsheet.html">第29课</a></p>
+<footer>材料对应 rustrtc 0.6.4 / 提交 e13b5f2；本页行号钉 f1b59bf</footer>
+</body></html>
