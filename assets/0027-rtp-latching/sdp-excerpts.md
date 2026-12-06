@@ -39,3 +39,8 @@ a=ssrc:[ssrc] cname:rustrtc-cname-[ssrc]
 字段核对与 offer 相同。
 
 阅读要点：协议是 `RTP/AVP`，编码是 PCMU PT 0，没有 `a=crypto`，没有 `a=fingerprint`，没有 ICE 属性。这是 `sip()` 保持 `Keying::None` 的协商证据。打印这些字段之后，还必须看回程 RTP 落到了哪一个端口：`enable_latching = true` 时，真实源端口收到回程，且引擎收到 `MediaSample::Audio`（160 字节，clock_rate 8000）；`enable_latching = false` 时，回程仍到达 SDP 里的原端口，真实源端口短超时收不到。只核对 SDP 或只等到 Connected，都不算跑通。
+
+
+## 教学 SDP 数字（课后补充）
+
+第3节教学示例里的端口 `40001`/`40002`/`50001` 与 SSRC `1111`/`2222` 是示意值，不是上方脱敏摘录所对应的实验室端口。脱敏摘录仍代表 2026-12-02 参考运行的字段形状。
