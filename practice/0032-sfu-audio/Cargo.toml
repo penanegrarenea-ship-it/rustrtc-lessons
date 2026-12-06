@@ -1,0 +1,18 @@
+[package]
+name = "sfu-audio-forward"
+version = "0.0.0"
+edition = "2024"
+publish = false
+# Lesson 32 reference: audio-only SFU forward via MediaRelay on webrtc().
+# Not an official rustrtc example, not a browser SFU UI, not the user's own program.
+
+[dependencies]
+rustrtc = { git = "https://github.com/restsend/rustrtc", rev = "f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+bytes = "1"
+anyhow = "1"
+# Teaching pin: on 2026-12-06, rcgen 0.14.11 produced PKCS#8 that this pin's
+# p256 backend rejected (OID 1.2.840.10045.3.1.7) when creating webrtc()/Dtls
+# PeerConnections in an out-of-tree crate. Keep 0.14.10 for DTLS cert generation.
+# This is a teaching-box dependency detail, not a rustrtc API requirement.
+rcgen = { version = "=0.14.10", default-features = false, features = ["pem", "ring"] }
