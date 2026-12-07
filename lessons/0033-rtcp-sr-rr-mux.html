@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>第33课：SR/RR 字段与 SIP RTCP mux 排障</title><link rel="stylesheet" href="../assets/style.css"><link rel="stylesheet" href="../assets/packet-lessons.css"></head><body class="lesson-packets"><header class="course">rustrtc 学习 · 第33课 · 35–45分钟 · <a href="../index.html">课程目录</a></header><nav aria-label="本课目录"><a href="#section-1">1. SR/RR 字段</a> · <a href="#section-2">2. 自动 SR 与 mux 策略</a> · <a href="#section-3">3. 实验室</a> · <a href="#section-4">4. 证据卡</a> · <a href="#section-5">5. 纸面练习</a> · <a href="#section-6">6. 自测</a></nav><main><h1>SR/RR 字段与 SIP RTCP mux 排障</h1>
+<p>你点名要<strong>专挖 SR/RR 字段</strong>，以及 <strong>SIP 对端不复用 RTCP（mux 不对齐）</strong>时怎么排障。这超出原 MISSION 终点；本课<strong>不改</strong> MISSION.md，也不写学习记录/术语表。站点页眉版本钉仍是 0.6.4 / e13b5f2；正文 API 钉在提交 <code>f1b59bf</code>（<code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code>）。第31课（GCC）与第32课（SFU）课页保留，但<strong>不当作学会</strong>。</p>
+<p>关键诚实句：一对一 SIP / 浏览器音频通常<strong>不必</strong>自己发 RTCP——有 RTP 外发时，栈会自动发 Sender Report。本课是<strong>诊断课</strong>：读懂 SR/RR 字段，并弄清 mux 策略与对端不一致时哪里会断。NACK/PLI/FIR/REMB/TWCC 属视频/重传/GCC 线，本课一句带过；XR（RFC 3611）本钉跳过不解析。</p>
+<p>本课约 35–45 分钟。参考实现在 <a href="../practice/0033-rtcp-sr-rr-mux/">practice/0033-rtcp-sr-rr-mux/</a>（学习用参考，不是你已经独立写完的程序）。浅层背景见第5课（RTCP 管质量）、第12课（SRTCP）、第21课（<code>sip()</code> 的 Negotiate）。</p>
+
+<h2 id="section-1">1. SR/RR 字段（RFC 3550）</h2>
+<p>复合 RTCP：RFC 3550 <a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-6.1">§6.1</a> 要求 SR 或 RR 之后带 SDES CNAME。本钉类型在 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L409-L540">rtp.rs 409–540</a>。</p>
+<div class="table-scroll"><table>
+<thead><tr><th>结构</th><th>字段</th><th>RFC / 本钉</th></tr></thead>
+<tbody>
+<tr><td><code>SenderReport</code></td><td><code>sender_ssrc</code>、<code>ntp_most</code>、<code>ntp_least</code>、<code>rtp_timestamp</code>、<code>packet_count</code>、<code>octet_count</code>、<code>report_blocks</code></td><td><a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-6.4.1">§6.4.1</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L421-L435">421–435</a>；<code>compact_ntp()</code> 供 LSR</td></tr>
+<tr><td><code>ReceiverReport</code></td><td><code>sender_ssrc</code>、<code>report_blocks</code></td><td><a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-6.4.2">§6.4.2</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L439-L442">439–442</a></td></tr>
+<tr><td><code>ReportBlock</code></td><td><code>ssrc</code>、<code>fraction_lost</code>、<code>packets_lost</code>、<code>highest_sequence</code>、<code>jitter</code>、<code>last_sender_report</code>（LSR）、<code>delay_since_last_sender_report</code>（DLSR）</td><td>报告块；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L410-L417">410–417</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L788-L806">788–806</a></td></tr>
+<tr><td><code>SourceDescription</code> / CNAME</td><td>复合包跟在 SR/RR 后</td><td>§6.1 / §6.5.1；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L504-L520">504–520</a></td></tr>
+<tr><td>其它 PT</td><td>NACK/PLI/FIR/REMB/TWCC 存在；XR PT207 跳过</td><td>反馈/GCC 线已跳过；XR <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L580-L582">580–582</a></td></tr>
+</tbody></table></div>
+<pre class="diagram">图1 · 复合 RTCP（RFC 3550 §6.1）
+[ SR 或 RR ] + [ SDES CNAME ] (+ 可选其它)
+本钉发送环：SenderReport 然后 SourceDescription::cname
+应用侧可用 RtpSender::subscribe_rtcp 观察对端 SR/RR
+</pre>
+
+<h2 id="section-2">2. 自动 SR 与 mux 策略</h2>
+<p><strong>自动 SR</strong>（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L7776-L7848">peer_connection.rs 7776–7848</a>）：首包 SR 延迟 3 秒，之后每 3 秒；条件是 <code>packets_sent &gt; 0</code> 且 <code>rtcp_enabled</code>。复合包先 SR 再 CNAME。m-line 被拒会关 RTCP。SRTCP 保护见第12课（<code>protect_rtcp</code>/<code>unprotect_rtcp</code>；发送经 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/rtp.rs#L1108-L1130">RtpTransport::send_rtcp</a>）。</p>
+<p><strong>RtcpMuxPolicy</strong>（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L134-L146">config.rs 134–146</a>）：</p>
+<ul>
+<li><code>Require</code>（<code>webrtc()</code>，967–978）：offer 带 <code>a=rtcp-mux-only</code>（RFC 8858），不保留单独 RTCP 端口；远端 RTP 行无 <code>a=rtcp-mux</code> → 错误（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L1839-L1854">1839–1854</a>）。</li>
+<li><code>Negotiate</code>（<code>sip()</code>，981–989）：offer 可带 mux 并保留 <code>a=rtcp</code>（RFC 5761 §5.1.1），供拒复用的 SIP 对端。</li>
+</ul>
+<pre class="diagram">图2 · mux 对齐 vs 不对齐
+对齐复用：RTP 与 RTCP 同端口（a=rtcp-mux）
+拒复用：RTCP → a=rtcp 端口或 RTP+1
+不对齐：媒体 RTP 仍可能通，质量报告发到错误端口 →「报告失踪」
+非 mux 门闩：IceConn RTCP_LATCH_PACKETS=2（需两包才搬 RTCP 目的）
+</pre>
+<p>官方测 <code>rtp_mode_answer_omits_rtcp_mux_when_offer_omits_it</code>（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L12565-L12607">12565–12607</a>）：offer 无 mux → answer 不得写 <code>a=rtcp-mux</code>，须有 <code>a=rtcp:</code>。README 与 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/transports/ice/conn.rs#L74-L76">IceConn</a>：非 mux 下搬 RTCP 目的需要两包 RTCP。</p>
+
+<h2 id="section-3">3. 实验室</h2>
+<p>同进程两条 <code>sip()</code> PeerConnection，仅 PCMU。<strong>Case A</strong> 复现官方测；<strong>Case B</strong> 标出 Require 硬错误；<strong>Case C</strong> 泵双向音频，经 <code>subscribe_rtcp</code> 打印 SR/RR 字段（SSRC 脱敏）。完整参考：<a href="../practice/0033-rtcp-sr-rr-mux/">practice/0033-rtcp-sr-rr-mux/</a>。</p>
+<pre><code class="language-powershell">cargo +1.100.0 build
+cargo +1.100.0 run
+</code></pre>
+<p>上表是 Windows 11 PowerShell 写法。Linux 教学箱证据用 path 依赖；公开 Cargo.toml 为 git rev。本轮<strong>未</strong>再编 git 依赖。<strong>未</strong>测浏览器 / Windows / 话机 / 公网。</p>
+
+<h2 id="section-4">4. 证据卡</h2>
+<p>2026-12-07 Asia/Tokyo（JST），Linux 教学电脑，path 依赖 <code>f1b59bf</code>：</p>
+<ul>
+<li>build（release）：10:33:34–10:33:39 JST 退出 0</li>
+<li>run：10:33:41–10:33:53 JST 退出 0；<code>ALL_PASS</code></li>
+<li>Case A：answer 有 <code>a=rtcp:</code>、无 <code>a=rtcp-mux</code></li>
+<li>Case B：Require 硬错误含 <code>no a=rtcp-mux</code></li>
+<li>Case C：双端各 450 个 <code>MediaSample::Audio</code>；<code>seen_sr=6</code> <code>seen_rr=6</code>；SR <code>packet_count=143</code> <code>octet_count=22880</code>；RR <code>jitter=8</code>（LSR/DLSR 当时为 0）</li>
+<li>官方单元测同日 10:32:55–10:32:56 JST 退出 0</li>
+</ul>
+<p>详见 <a href="../assets/0033-rtcp-sr-rr-mux/VALIDATION.md">VALIDATION</a>、<a href="../assets/0033-rtcp-sr-rr-mux/sdp-excerpts.md">sdp-excerpts</a>。公开材料若出现 crypto，写 <code>inline:&lt;redacted&gt;</code>。</p>
+
+<h2 id="section-5">5. 纸面练习</h2>
+<ol>
+<li>默写 SR 与 ReportBlock 字段名，并标出 RFC 3550 章节。</li>
+<li>画出 Negotiate offer（mux + a=rtcp）与「offer 无 mux → answer 仅 a=rtcp」两条 SDP 路径。</li>
+<li>写出「RTP 通、报告失踪」三步排障清单。</li>
+<li>说明为何本课不算结业，以及练习代码为何只是参考。</li>
+</ol>
+
+<h2 id="section-6">6. 自测</h2>
+<h3>第1题</h3>
+<p>SenderReport 有哪些字段？对应 RFC 哪一节？本钉大约何时发复合 SR？</p>
+<details>
+<summary>显示第1题答案</summary>
+<p>SR含sender_ssrc、ntp_most、ntp_least、rtp_timestamp、packet_count、octet_count与report_blocks，见RFC3550第6.4.1节。见rtp.rs；有包时约每三秒发复合SR与CNAME。</p>
+</details>
+<h3>第2题</h3>
+<p>ReceiverReport / ReportBlock 有哪些字段？对应 RFC 哪一节？实验室如何观察到 RR？</p>
+<details>
+<summary>显示第2题答案</summary>
+<p>RR含sender_ssrc与report_blocks；块内fraction_lost、packets_lost、highest_sequence、jitter、LSR、DLSR，见RFC3550第6.4.2节。实验室subscribe_rtcp见对端RR。</p>
+</details>
+<h3>第3题</h3>
+<p>自动 SR 的时间条件是什么？一对一 SIP 音频要不要自己写 RTCP？</p>
+<details>
+<summary>显示第3题答案</summary>
+<p>有RTP外发且rtcp_enabled为真时，发送环先延迟三秒，再每隔三秒发复合SR加CNAME，避免首波RTP后立刻同五元组跟RTCP。一对一SIP音频通常靠栈自动发，应用不必手写。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请按指标再核对。</p>
+</details>
+<h3>第4题</h3>
+<p>sip() 与 webrtc() 的 RtcpMuxPolicy 各是什么？Require 还多写什么？</p>
+<details>
+<summary>显示第4题答案</summary>
+<p>sip配方默认Negotiate：offer可带a=rtcp-mux并保留a=rtcp，供拒复用的应答。webrtc配方Require，另带a=rtcp-mux-only；远端音频行缺a=rtcp-mux即配置错误。请严格按本课正文检查点再核对。请自行再核对。</p>
+</details>
+<h3>第5题</h3>
+<p>官方测 rtp_mode_answer_omits_rtcp_mux_when_offer_omits_it 断言什么？本课 CaseA？</p>
+<details>
+<summary>显示第5题答案</summary>
+<p>官方测rtp_mode_answer_omits_rtcp_mux_when_offer_omits_it：offer无a=rtcp-mux时，sip应答不得写a=rtcp-mux且须有a=rtcp。本课CaseA与该测对齐，Linux教学箱测退出零。请核对。</p>
+</details>
+<h3>第6题</h3>
+<p>Require 遇到缺 a=rtcp-mux 时会发生什么？与 Negotiate 有何不同？</p>
+<details>
+<summary>显示第6题答案</summary>
+<p>策略Require时，远端音频行若缺a=rtcp-mux，set_remote_description硬失败，错误含no a=rtcp-mux与Require。Negotiate可容忍非复用对端。本课CaseB已复现该硬错误。请按指标再核对。请再核对。请核对。</p>
+</details>
+<h3>第7题</h3>
+<p>RTP 通了但质量报告消失时怎么排障？非 mux 搬 RTCP 目的需要几包？</p>
+<details>
+<summary>显示第7题答案</summary>
+<p>RTP仍可到而质量报告消失时，先查双方是否同选rtcp-mux。非复用RTCP走RTP加一或a=rtcp；复用则同端口。错端口等于报告失踪。README与IceConn写明非mux搬RTCP目的需两包。请严格按本课正文检查点再核对。请自行再核对。请自行再核对。</p>
+</details>
+<h3>第8题</h3>
+<p>本课与 MISSION / 第31–32课 / 第30课作业的关系？公开材料 crypto 怎么写？</p>
+<details>
+<summary>显示第8题答案</summary>
+<p>本课是MISSION外扩展，不改MISSION，不算结业。第31与32课页保留但不算学会。练习代码是参考。不声称你已独立写完第30课或第25到28课证据卡已验收。公开材料写inline:&lt;redacted&gt;。请严格按本课正文检查点再核对。请自行再核对。请核对。</p>
+</details>
+<h3>6.3 间隔回忆与来源</h3>
+<p>明天默写：SR/RR 字段；自动 SR 3 秒；Negotiate vs Require；offer 无 mux 时 answer 规则；错端口报告失踪。来源：RFC 3550 §6.1/§6.4；RFC 5761；RFC 8858（仅 Require）；VALIDATION。</p>
+<ul>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L409-L540">rtp.rs RtcpPacket</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L7776-L7848">自动 SR</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/config.rs#L134-L146">RtcpMuxPolicy</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L12565-L12607">官方 mux 测</a>。</li>
+<li><a href="0032-sfu-audio.html">第32课</a>（保留查阅，不算学会）、<a href="0030-sip-audio-mini.html">第30课</a>；<a href="../assets/0033-rtcp-sr-rr-mux/VALIDATION.md">VALIDATION</a>、<a href="../practice/0033-rtcp-sr-rr-mux/">参考实现</a>。</li>
+</ul>
+</main><nav class="next"><a href="0032-sfu-audio.html">上一课：0032 SFU 仅音频转发</a><a href="../index.html">返回课程目录</a></nav><footer>仅 Linux 教学电脑已跑过标明来源的 path 依赖参考实现（Case A/B/C + 官方 mux 单元测）。Windows、话机、浏览器、公网未测。不是结业。页眉钉 0.6.4/e13b5f2；正文钉 f1b59bf。</footer></body></html>
