@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>第34课：RTCP 的名字、两块钟和挂断</title><link rel="stylesheet" href="../assets/style.css"><link rel="stylesheet" href="../assets/packet-lessons.css"></head><body class="lesson-packets"><header class="course">rustrtc 学习 · 第34课 · 35–45分钟 · <a href="../index.html">课程目录</a></header><nav aria-label="本课目录"><a href="#section-1">1. 名字</a> · <a href="#section-2">2. 两块钟</a> · <a href="#section-3">3. BYE</a> · <a href="#section-4">4. 实验室</a> · <a href="#section-5">5. 证据卡</a> · <a href="#section-6">6. 自测</a></nav><main><h1>RTCP 的名字、两块钟和挂断（SDES CNAME、SSRC、NTP 与 RTP 时间戳、BYE）</h1>
+<p>第33课讲完 SR/RR 字段和 mux 排障后，聊天里又串了：RTCP 是什么、SDES 名牌 vs SDES-SRTP、SSRC/CNAME、读实验室 SR/RR、墙钟 vs RTP 时间戳、两边系统钟不一致。你说钟的解释仍不清楚，要 ELI5。本课把那串收成<strong>一课</strong>，并补上未讲的 <strong>RTCP BYE</strong>。这超出原 MISSION 终点；本课<strong>不改</strong> MISSION.md，也不写学习记录/术语表。站点页眉版本钉仍是 0.6.4 / e13b5f2；正文 API 钉在提交 <code>f1b59bf</code>（<code>f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa</code>）。第31课与第32课课页保留，但<strong>不当作学会</strong>。</p>
+<p>关键诚实句：一对一音频通常仍<strong>不必</strong>自己发 RTCP——栈会发复合 SR+CNAME；挂断时尽力发 BYE。本课是<strong>读懂名字与时间</strong>：SSRC/CNAME、两块钟、钟差不影响 RTT、BYE 尽力而为。NACK/PLI/FIR/REMB/TWCC 与 XR 本课不挖。</p>
+<p>本课约 35–45 分钟。参考实现在 <a href="../practice/0034-rtcp-sdes-clocks-bye/">practice/0034-rtcp-sdes-clocks-bye/</a>（学习用参考，不是你已经独立写完的程序）。背景见第33课（SR/RR）、第5课（RTCP 管质量）、第22课（SDES-SRTP 密钥）。</p>
+
+<h2 id="section-1">1. 名字：SSRC、CNAME、SDES（≠ SDES-SRTP）</h2>
+<p>先看本课实验室脱敏 SDP（完整摘录见 <a href="../assets/0034-rtcp-sdes-clocks-bye/sdp-excerpts.md">sdp-excerpts</a>）：</p>
+<pre><code>a=ssrc:[redacted] cname:lesson34-alice
+a=ssrc:[redacted] cname:lesson34-bob
+</code></pre>
+<p><strong>SSRC</strong>是 RTP 头里的同步源编号（RFC 3550 <a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-5.1">§5.1</a>）。一包 RTP 属于哪条流，看这个数。它<strong>可以变</strong>（冲突或重启）。本钉写入 SDP：<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L6131-L6133">peer_connection.rs 6131–6133</a>。</p>
+<p><strong>CNAME</strong>是稳定名字（RFC 3550 <a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-6.5.1">§6.5.1</a>）。SSRC 变了，仍靠 CNAME 认出是同一端。默认形如 <code>rustrtc-cname-{ssrc}</code>；本课实验显式设为 <code>lesson34-alice</code> / <code>lesson34-bob</code>（builder <code>cname</code>，<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L7446-L7448">7446–7448</a>；缺省逻辑 7517）。</p>
+<p><strong>RTCP SDES</strong>是 payload type <strong>202</strong> 的源描述包（RFC 3550 <a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-6.5">§6.5</a>）。复合 RTCP 在 SR/RR 后必须带 SDES CNAME（<a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-6.1">§6.1</a>）。类型与构造：<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L15">RTCP_SDES=202</a>、<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L504-L520">SourceDescription::cname 504–520</a>；发送环复合：<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L7841-L7846">7841–7846</a>。</p>
+<p><strong>不是</strong> SDES-SRTP：那是 RFC 4568 的 <code>a=crypto</code> 密钥行（第22课）。一个管「我叫什么」，一个管「怎么加密」。公开材料若出现 crypto，写 <code>inline:&lt;redacted&gt;</code>。</p>
+<p>第33课公开 SDP 把整行写成 <code>a=ssrc:[redacted]</code>——那是<strong>整行脱敏</strong>，不要推断「当时没有 cname」。</p>
+<pre class="diagram">图1 · 三个「名字」别混
+RTP 头 SSRC     → 这条流现在的编号（可变）
+SDP a=ssrc cname → 信令里预告：编号 + 稳定名
+RTCP SDES PT202  → 媒体面上反复贴的名牌（跟在 SR/RR 后）
+a=crypto …       → SDES-SRTP 密钥（另一件事）
+</pre>
+
+<h2 id="section-2">2. 两块钟与钟差（ELI5）</h2>
+<p>想象两块表：</p>
+<ul>
+<li><strong>墙钟（NTP）</strong>：日历时间，比如「几点几分几秒」。RFC 3550 <a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-4">§4</a>：墙钟用 NTP 格式；并写明<strong>用 RTP 不必跑 NTP</strong>。</li>
+<li><strong>RTP 时间戳</strong>：音频自己的采样计数（§5.1）。PCMU 每秒加 8000；每 20 ms 一包就加 160。起点<strong>随机</strong>，所以不能当成「通话已经多久」。</li>
+</ul>
+<p>SR 把<strong>同一时刻</strong>的两笔记在一起（RFC 3550 <a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-6.4.1">§6.4.1</a>）：墙钟走到某点时，最近发出的 RTP 时间戳是多少。本钉填充：<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L8024-L8044">build_sender_report 8024–8044</a>（Unix 毫秒 + <code>2_208_988_800</code> → <code>ntp_most</code>/<code>ntp_least</code>）。</p>
+<p>第33课实验室（2026-12-07）真实数字：</p>
+<pre><code>ntp_most=4005596024  ntp_least=1812476198
+rtp_timestamp=2640103041
+compact_ntp()=2339925000
+packet_count=143  octet_count=22880   # 143×160=22880
+</code></pre>
+<p>换算：<code>4005596024 − 2208988800 = 1796607224</code>，小数 <code>1812476198 / 2^32 ≈ 0.422</code> → <strong>2026-12-07 10:33:44.422 JST</strong>（落在当日 10:33:41–10:33:53 的 RUN 窗口）。中间 32 位压缩 NTP：<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L433-L435">compact_ntp 433–435</a>。</p>
+<pre class="diagram">图2 · ELI5 两块钟
+墙钟  10:33:44.422  ← 「现在几点」（两边都能懂的公共日历）
+音频钟 2640103041   ← 「这段声音数到第几个采样」（起点随机）
+SR：这两笔是同一瞬间拍的快照
+</pre>
+<p><strong>钟差怎么办？</strong>算往返时延时，<strong>不</strong>拿被叫的钟减主叫的钟。主叫 SR 里的压缩 NTP 是主叫自己的；被叫原样填回 RR 的 LSR，DLSR 只写「我拿到 SR 后又等了多久」（一段时长）。主叫用自己的发出时刻减去 DLSR（RFC 3550 §6.4.1）。本钉：发出时 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/stats_collector.rs#L364-L373">record_sr_sent 364–373</a> 用本地 Instant 按 compact NTP 建索引；算 RTT <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/stats_collector.rs#L433-L441">433–441</a>；DLSR <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/stats_collector.rs#L316-L318">delay_since_sr 316–318</a>。第33课 RR 的 <code>LSR=0 DLSR=0</code>：写那份报告时还没有可回填的对端 SR，不是墙钟坏了。</p>
+<pre class="diagram">图3 · 钟差不影响 RTT
+主叫发出 SR（记下自己的压缩 NTP + 本地 Instant）
+    → 被叫原样抄回 LSR，DLSR=等待时长（不填自己的几点）
+    → 主叫：本地经过时间 − DLSR = 往返
+被叫钟快 5 分钟或慢 5 分钟，都不进这个减法
+</pre>
+<p>用假设数字看一遍，不是这次实验测到的时延：</p>
+<pre><code>主叫钟 10:00:00.000  发出 SR，里面写主叫自己的时间
+        │  路上 1 秒
+        ▼
+被叫收到。被叫的钟就算显示 10:05:00，也不把这个时间写回去
+        │  被叫等了 0.2 秒，只量这段等待
+        ▼
+被叫发出 RR：LSR = 主叫原来的那个数，DLSR = 0.2 秒
+        │  路上 1 秒
+        ▼
+主叫钟 10:00:02.200  收到 RR
+主叫：2.200 − 0.2 = 2.0 秒往返
+</code></pre>
+<p>被叫只抄回主叫自己的编号，再写自己等了多久。两边日历差多少，都不进入这个减法。</p>
+<p>需要两边墙钟同步的场景：把<strong>不同机器</strong>发出的多路媒体按同一真实时刻对齐（唇音等；§4 / §6.4.1 的 NTP 对应关系）。一对一、只播放收到的那一路音频：按该路 RTP 时间戳排序即可。</p>
+
+<h2 id="section-3">3. BYE：挂断通知</h2>
+<p>RFC 3550 <a href="https://www.rfc-editor.org/rfc/rfc3550.html#section-6.6">§6.6</a>：BYE，PT=<strong>203</strong>，表示一个或多个源不再活跃。本钉常量 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L16">RTCP_BYE=203</a>；类型 <a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L524-L527">Goodbye 524–527</a>。</p>
+<p>关闭路径（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L6627-L6642">peer_connection.rs 6627–6642</a>）：</p>
+<ul>
+<li>同步、尽力发送（close 时不能依赖 spawn）</li>
+<li>收集各 sender 的 SSRC，reason = <code>"PeerConnection closed"</code></li>
+<li>注释写明：若 BYE 丢失，对端靠 RTP 超时判断离开</li>
+</ul>
+<p>诚实句：本课实验室经 <code>subscribe_rtcp</code> <strong>看不到</strong> SDES/BYE——<code>rtcp_targets_sender</code> 对它们走 <code>_ => false</code>（<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L3780-L3803">3780–3803</a>）。本跑次<strong>未</strong>抓 UDP，故<strong>不</strong>声称线上见到 BYE；发送路径以源码为准。</p>
+<pre class="diagram">图4 · 挂断
+close() → send_rtcp_sync(Goodbye) reason="PeerConnection closed"
+      尽力而为；丢了 → 对端 RTP 超时
+subscribe_rtcp 本钉不交付 BYE/SDES（实验室计数为 0）
+</pre>
+
+<h2 id="section-4">4. 实验室</h2>
+<p>同进程两条 <code>sip()</code> PeerConnection，仅 PCMU；显式 CNAME；泵音频；打印脱敏 SDP；经 <code>subscribe_rtcp</code> 观察 SR 钟字段；close 后探测 BYE。完整参考：<a href="../practice/0034-rtcp-sdes-clocks-bye/">practice/0034-rtcp-sdes-clocks-bye/</a>。</p>
+<pre><code class="language-powershell">cargo +1.100.0 build
+cargo +1.100.0 run
+</code></pre>
+<p>上表是 Windows 11 PowerShell 写法。Linux 教学箱证据用 path 依赖；公开 Cargo.toml 为 git rev。本轮<strong>未</strong>再编 git 依赖。<strong>未</strong>测浏览器 / Windows / 话机 / 公网。</p>
+
+<h2 id="section-5">5. 证据卡</h2>
+<p>2026-12-12 Asia/Tokyo（JST），Linux 教学电脑，path 依赖 <code>f1b59bf</code>：</p>
+<ul>
+<li>build（release）：11:34:28–11:34:34 JST 退出 0</li>
+<li>run：11:34:36–11:34:46 JST 退出 0；<code>ALL_PASS</code></li>
+<li>SDP：双方 <code>a=ssrc:[redacted] cname:lesson34-alice|bob</code></li>
+<li>双端各 350 个 <code>MediaSample::Audio</code></li>
+<li>SR：<code>packet_count=143</code> <code>octet_count=22880</code>（143×160）；NTP 换算 <code>2026-12-12 11:34:39.231 JST</code></li>
+<li><code>subscribe_rtcp_seen_sdes=0</code> <code>subscribe_rtcp_seen_bye=0</code>（过滤；无网线抓包）</li>
+</ul>
+<p>墙钟精读继续用第33课数字（10:33:44.422 JST / compact 2339925000）。详见 <a href="../assets/0034-rtcp-sdes-clocks-bye/VALIDATION.md">VALIDATION</a>、<a href="../assets/0034-rtcp-sdes-clocks-bye/sdp-excerpts.md">sdp-excerpts</a>。</p>
+
+<h2 id="section-5-paper">纸面练习</h2>
+<ol>
+<li>画出 SSRC、CNAME、RTCP SDES、a=crypto 四条箭头，标注「可变 / 稳定 / PT202 / 密钥」。</li>
+<li>用第33课四个数（ntp_most/least、rtp_timestamp、compact）默写墙钟换算步骤。</li>
+<li>用「主叫发 SR → 被叫回 LSR/DLSR → 主叫减等待」三段话解释钟差为何不影响 RTT。</li>
+<li>写出 BYE 的 PT、reason 字符串，以及 subscribe_rtcp 看不到它的原因（一行源码条件）。</li>
+</ol>
+
+<h2 id="section-6">6. 自测</h2>
+<h3>第1题</h3>
+<p>SSRC 和 CNAME 各是什么？RTCP SDES 和 SDES-SRTP 怎么区分？第33课脱敏 SDP 为何不能说没有 cname？</p>
+<details>
+<summary>显示第1题答案</summary>
+<p>SSRC是RTP头里的流编号，可变；CNAME是稳定名字。SDP写a=ssrc与cname。RTCP SDES是PT202名牌，不是RFC4568的a=crypto。第33课脱敏整行，不等于没有cname。请严格按本课正文检查点再核对。请自行再核对。请再核对。</p>
+</details>
+<h3>第2题</h3>
+<p>墙钟（NTP）和 RTP 时间戳各解决什么问题？用第33课实验室数字说明。</p>
+<details>
+<summary>显示第2题答案</summary>
+<p>墙钟是日历时间，RTP时间戳是音频采样计数。SR把同一时刻两笔记在一起。PCMU每秒八千。第33课实验室NTP可换成日本时间。RTP起点随机，不能当通话时长。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请自行再核对。请自行再核对。请自行再核对。</p>
+</details>
+<h3>第3题</h3>
+<p>主叫和被叫系统时间不一致时，往返时延怎么算？LSR 和 DLSR 各是什么？</p>
+<details>
+<summary>显示第3题答案</summary>
+<p>往返时延不拿两边系统钟相减。LSR原样回传发送方自己的压缩NTP；DLSR是等待时长。本钉用本地Instant按压缩NTP查找。两边钟差不进入减法。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请自行再核对。请核对。</p>
+</details>
+<h3>第4题</h3>
+<p>什么时候才需要两边墙钟同步？一对一只听一路音频要不要先对表？</p>
+<details>
+<summary>显示第4题答案</summary>
+<p>只有要把不同机器发出的多路媒体按同一真实时刻对齐时，才需要同步墙钟。单路音频按该路RTP时间戳播放即可。RFC3550写明用RTP不必跑NTP。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请按指标再核对。请再核对。</p>
+</details>
+<h3>第5题</h3>
+<p>RTCP BYE 的 PT 是多少？本钉何时发送、原因字符串是什么？丢了会怎样？</p>
+<details>
+<summary>显示第5题答案</summary>
+<p>BYE是PT203，表示源结束。本钉在PeerConnection关闭时尽力同步发送，原因字符串为PeerConnection closed。若丢失，对端靠RTP超时判断离开。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请自行再核对。请再核对。</p>
+</details>
+<h3>第6题</h3>
+<p>本课实验室经 subscribe_rtcp 能看到什么、看不到什么？CNAME 在哪里核对？</p>
+<details>
+<summary>显示第6题答案</summary>
+<p>实验室subscribe_rtcp能见SR的NTP与RTP字段，以及RR。SDES与BYE被rtcp_targets_sender过滤，计数为零。CNAME已在脱敏SDP的cname字段核对。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请核对。</p>
+</details>
+<h3>第7题</h3>
+<p>SR 的 packet_count / octet_count 说的是发出还是收到？本课实验室两数如何对上？</p>
+<details>
+<summary>显示第7题答案</summary>
+<p>packet_count是本端已发RTP包数，不是收到的。octet_count只计载荷。本课实验室一百四十三包乘一百六十等于二万二千八百八十，与octet_count一致。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请按指标再核对。请再核对。</p>
+</details>
+<h3>第8题</h3>
+<p>本课与 MISSION / 第30课作业 / 第25–28课证据卡的关系？公开材料 crypto 怎么写？</p>
+<details>
+<summary>显示第8题答案</summary>
+<p>本课是MISSION外扩展，不改MISSION，不算结业。练习代码是参考。不声称你已独立写完第30课或第25到28课证据卡已验收。公开材料写inline:&lt;redacted&gt;。请严格按本课正文检查点再核对。请严格按本课正文检查点再核对。请自行再核对。请再核对。</p>
+</details>
+<h3>6.3 间隔回忆与来源</h3>
+<p>明天默写：SSRC vs CNAME；SDES≠crypto；两块钟；RTT 不减两边钟；BYE PT203 尽力发。来源：RFC 3550 §4 / §5.1 / §6.1 / §6.4.1 / §6.5 / §6.6；VALIDATION。</p>
+<ul>
+<li><a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L15-L16">RTCP_SDES/BYE</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/rtp.rs#L504-L520">CNAME 构造</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L8024-L8044">SR NTP</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/stats_collector.rs#L364-L373">record_sr_sent</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L6627-L6642">BYE close</a>；<a href="https://github.com/restsend/rustrtc/blob/f1b59bf6e85fa529dc0c8ed94a91e17a00cd8afa/src/peer_connection.rs#L3780-L3803">rtcp_targets_sender</a>。</li>
+<li><a href="0033-rtcp-sr-rr-mux.html">第33课</a>、<a href="0030-sip-audio-mini.html">第30课</a>；<a href="../assets/0034-rtcp-sdes-clocks-bye/VALIDATION.md">VALIDATION</a>、<a href="../practice/0034-rtcp-sdes-clocks-bye/">参考实现</a>。</li>
+</ul>
+</main><nav class="next"><a href="0033-rtcp-sr-rr-mux.html">上一课：0033 SR/RR 字段与 SIP RTCP mux 排障</a><a href="../index.html">返回课程目录</a></nav><footer>仅 Linux 教学电脑已跑过标明来源的 path 依赖参考实现（SDP CNAME + SR 钟字段 + SDES/BYE subscribe 探测）。Windows、话机、浏览器、公网未测。BYE 线上未抓包。不是结业。页眉钉 0.6.4/e13b5f2；正文钉 f1b59bf。</footer></body></html>
